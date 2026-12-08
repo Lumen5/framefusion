@@ -7,7 +7,7 @@
     "url": "https://github.com/Lumen5/framefusion"
   },
   "scripts": {
-    "install": "prebuild-install --tag-prefix= || (node scripts/install_ffmpeg_static.js && node-gyp rebuild)",
+    "install": "prebuild-install --tag-prefix= || (node scripts/install_ffmpeg.js && node-gyp rebuild)",
     "docs": "typedoc framefusion.ts",
     "tsc": "tsc",
     "build": "tsc && vite build && tsc --declaration",
@@ -23,6 +23,7 @@
     "lint": "eslint ./ --ext .js,.ts",
     "test-in-docker": "docker build -t framefusion-test-image -f ./docker-images/ci.Dockerfile . && docker run -it framefusion-test-image",
     "build:native": "node-gyp rebuild",
+    "build:ffmpeg": "node scripts/install_ffmpeg.js from-source",
     "build:prebuilds": "prebuild --strip -r node -t 20.0.0 -t 22.0.0 -t 24.0.0"
   },
   "dependencies": {
@@ -81,6 +82,7 @@
     "dist/*",
     "binding.gyp",
     "native/*",
-    "scripts/install_ffmpeg_static.js"
+    "ffmpeg/*",
+    "scripts/install_ffmpeg.js"
   ]
 }

@@ -4,7 +4,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 ENV npm_config_build_from_source=@lumen5/framefusion
 
 RUN apt-get update && apt-get -y install wget xz-utils python3 build-essential pkg-config \
-    nasm zlib1g-dev libvpx-dev
+    nasm zlib1g-dev libvpx-dev curl
 
 # When host is ARM (M1), the ubuntu image needs a few more dependencies
 # RUN apt-get update && apt-get -y install wget xz-utils python3 build-essential pkg-config libcairo2-dev libpango1.0-dev libjpeg-dev libgif-dev librsvg2-dev

@@ -9,11 +9,11 @@ Framefusion is an experimental mp4 frame extraction library with its own native 
 
 On install, `prebuild-install` downloads a prebuilt native addon for Node 20, 22 or 24 from the matching GitHub release. Prebuilds are built by CI and attached to the release when it is published.
 
-If no prebuild matches, or with `npm_config_build_from_source=@lumen5/framefusion`, the install downloads static FFmpeg 5.1 libraries from [Lumen5/ffmpeg-static](https://github.com/Lumen5/ffmpeg-static) into `deps/ffmpeg` and compiles the addon with `node-gyp`. A system FFmpeg is not used.
+If no prebuild matches, or with `npm_config_build_from_source=@lumen5/framefusion`, the install compiles the addon with `node-gyp` against static FFmpeg 5.1 libraries in `deps/ffmpeg`. Those libraries are downloaded from the same GitHub release, or built from source with [ffmpeg/build.sh](ffmpeg/build.sh) when the release has no matching archive. A system FFmpeg is not used.
 
 Supported platforms: Linux x64, Linux arm64, macOS arm64 (macOS 15 or later).
 
-Build requirements for compiling from source: Python 3, a C++ toolchain and a static `libvpx`.
+Build requirements for compiling from source: Python 3, a C++ toolchain, `curl`, `pkg-config` and a static `libvpx`.
 
 ## Mac
 
@@ -25,11 +25,19 @@ yarn install
 ## Linux
 
 ```
-sudo apt-get install -y build-essential python3 libvpx-dev
+sudo apt-get install -y build-essential python3 curl pkg-config libvpx-dev
 yarn install
 ```
 
-To rebuild only the native addon: `yarn build:native`. To build prebuild archives into `prebuilds/`: `yarn build:prebuilds`.
+## FFmpeg
+
+[ffmpeg/build.sh](ffmpeg/build.sh) is the only place where the FFmpeg version and `configure` flags are defined. Autodetection is disabled, so the result does not depend on what is installed on the build machine.
+
+- `yarn build:ffmpeg` builds FFmpeg from source into `deps/ffmpeg`.
+- `yarn build:native` rebuilds only the native addon.
+- `yarn build:prebuilds` builds prebuild archives into `prebuilds/`.
+
+Archives of the FFmpeg libraries are named after a hash of the `ffmpeg/` directory. Any change there makes CI and installs build FFmpeg again instead of reusing old libraries.
 
 The GitHub release tag must equal the `version` in `package.json` (no `v` prefix).
 

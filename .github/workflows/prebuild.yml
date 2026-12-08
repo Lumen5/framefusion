@@ -1,6 +1,8 @@
 name: Prebuild
 
 on:
+  push:
+    branches: [ "main" ]
   pull_request:
     branches: [ "main" ]
   workflow_call:
@@ -39,8 +41,18 @@ jobs:
       - name: Install dependencies (skip native build)
         run: yarn install --frozen-lockfile --ignore-scripts
 
-      - name: Download FFmpeg static libraries
-        run: node scripts/install_ffmpeg_static.js
+      - name: Compute FFmpeg recipe id
+        id: ffmpeg
+        run: echo "id=$(node scripts/install_ffmpeg.js id)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore FFmpeg static libraries
+        uses: actions/cache@v4
+        with:
+          path: deps/ffmpeg
+          key: ffmpeg-${{ matrix.platform }}-${{ matrix.arch }}-${{ steps.ffmpeg.outputs.id }}
+
+      - name: Install FFmpeg static libraries
+        run: node scripts/install_ffmpeg.js
 
       - name: Build prebuilds
         run: yarn build:prebuilds
@@ -48,11 +60,16 @@ jobs:
       - name: Smoke test
         run: node -e "require('bindings')('framefusion').demuxer('test/samples/bbb-smaller.mp4').then(d => { if (!d.streams.length) process.exit(1); console.log(d.streams.length, d.duration); })"
 
+      - name: Pack FFmpeg static libraries
+        run: node scripts/install_ffmpeg.js pack ffmpeg-dist
+
       - name: List prebuilds
-        run: find prebuilds -name "*.tar.gz" -ls
+        run: find prebuilds ffmpeg-dist -name "*.tar.gz" -ls
 
       - name: Upload prebuild artifact
         uses: actions/upload-artifact@v5
         with:
           name: prebuild-${{ matrix.platform }}-${{ matrix.arch }}
-          path: prebuilds/**/*.tar.gz
+          path: |
+            prebuilds/**/*.tar.gz
+            ffmpeg-dist/*.tar.gz
