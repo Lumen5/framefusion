@@ -8,6 +8,8 @@ export interface CodecPar {
     format: string | null;
     width: number;
     height: number;
+    color_range: string;
+    color_space: string;
 }
 
 export interface Stream {
@@ -67,6 +69,8 @@ export interface FilterInputParams {
     pixelFormat: string;
     timeBase: Rational;
     pixelAspect: Rational;
+    colorSpace?: string;
+    colorRange?: string;
 }
 
 export interface FilterOutputParams {

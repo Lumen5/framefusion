@@ -34,4 +34,8 @@ AVRational RationalFromValue(Napi::Value value, const char* name) {
     };
 }
 
+const char* NameOrUnknown(const char* name) {
+    return name != nullptr ? name : "unknown";
+}
+
 }  // namespace framefusion
