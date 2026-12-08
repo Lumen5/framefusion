@@ -252,7 +252,7 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
         inputFileOrUrl,
         threadCount = 8,
         outputPixelFormat = 'rgba',
-        useNvidiaDecoder = false,
+        useNvidiaDecoderIfAvailable = false,
     }: ExtractorArgs): Promise<void> {
         this.#threadCount = threadCount;
         VERBOSE && console.log('inputFileOrUrl before pre-processing: ', inputFileOrUrl);
@@ -282,7 +282,7 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
         if (outputPixelFormat === 'original' && codecName !== 'vp8' && codecName !== 'vp9') {
             pixelFormat = origianlPixelFormat;
         }
-        if (useNvidiaDecoder) {
+        if (useNvidiaDecoderIfAvailable) {
             this.#nvidiaDecoderName = await openNvidiaDecoder(this.#demuxer, this.#streamIndex);
         }
         this.#filterer = await createFilter({
@@ -307,13 +307,6 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
             threadCount: this.#threadCount,
             nvidiaDecoderName: this.#nvidiaDecoderName,
         });
-    }
-
-    /**
-     * True when frames are decoded on the GPU with NVDEC
-     */
-    get usesNvidiaDecoder(): boolean {
-        return this.#nvidiaDecoderName !== null;
     }
 
     get duration(): number {

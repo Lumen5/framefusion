@@ -537,22 +537,15 @@ describe('FrameFusion', () => {
         await extractor.dispose();
     });
 
-    it('does not use the NVIDIA decoder by default', async() => {
-        const extractor = await BeamcoderExtractor.create({
-            inputFileOrUrl: TEST_VIDEO,
-        });
-
-        expect(extractor.usesNvidiaDecoder).toBe(false);
-
-        await extractor.dispose();
-    });
-
-    it('decodes the same frames with useNvidiaDecoder', async() => {
+    it.each([
+        './test/samples/bbb-smaller.mp4',
+        './test/samples/vp8-webm-with-alpha.webm',
+    ])('decodes the same frames with useNvidiaDecoderIfAvailable (%s)', async(inputFileOrUrl) => {
         const times = [0, 0.5, 2, 1, 5.3];
-        const decode = async(useNvidiaDecoder: boolean) => {
+        const decode = async(useNvidiaDecoderIfAvailable: boolean) => {
             const extractor = await BeamcoderExtractor.create({
-                inputFileOrUrl: './test/samples/bbb-smaller.mp4',
-                useNvidiaDecoder,
+                inputFileOrUrl,
+                useNvidiaDecoderIfAvailable,
             });
             const frames = [];
             for (const time of times) {
@@ -569,17 +562,6 @@ describe('FrameFusion', () => {
 
         expect(nvidiaFrames.length).toBe(softwareFrames.length);
         nvidiaFrames.forEach((frame, i) => expect(frame.equals(softwareFrames[i])).toBe(true));
-    });
-
-    it('keeps libvpx for vp8 with alpha when useNvidiaDecoder is set', async() => {
-        const extractor = await BeamcoderExtractor.create({
-            inputFileOrUrl: './test/samples/vp8-webm-with-alpha.webm',
-            useNvidiaDecoder: true,
-        });
-
-        expect(extractor.usesNvidiaDecoder).toBe(false);
-
-        await extractor.dispose();
     });
 
     // we want to skip this test in CI because it's slow

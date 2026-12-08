@@ -20,7 +20,7 @@ export type ExtractorArgs = {
     interpolateFps?: number;
     interpolateMode?: InterpolateMode;
     outputPixelFormat?: OutputPixelFormat;
-    useNvidiaDecoder?: boolean;
+    useNvidiaDecoderIfAvailable?: boolean;
     // ffmpeg:    https://ffmpeg.org/doxygen/trunk/pixfmt_8h.html#a9a8e335cf3be472042bc9f0cf80cd4c5
     // gstreamer: https://gstreamer.freedesktop.org/documentation/video/video-format.html?gi-language=c#GstVideoFormat
 };
