@@ -69,6 +69,22 @@ async function run() {
 run();
 ```
 
+## NVIDIA hardware decoding
+
+Pass `useNvidiaDecoder: true` to decode on an NVIDIA GPU with NVDEC. It is off by default.
+
+```typescript
+const extractor = await BeamcoderExtractor.create({
+    inputFile,
+    useNvidiaDecoder: true,
+});
+console.log(extractor.usesNvidiaDecoder);
+```
+
+NVDEC is used for H.264, HEVC, AV1, MPEG-1, MPEG-2, MPEG-4 Part 2 and VC-1 streams in `yuv420p`, `yuvj420p` or `yuv420p10le`. VP8 and VP9 keep using libvpx, which decodes their alpha channel. Frames are copied back to system memory, so the output formats are the same as with software decoding.
+
+Only the Linux builds include NVDEC. They load `libcuda.so.1` and `libnvcuvid.so.1` from the NVIDIA driver at runtime. When the codec or pixel format is not supported, or the decoder cannot be opened (no NVIDIA driver or GPU, or on macOS), framefusion decodes in software, and `usesNvidiaDecoder` is `false`. A failed open also logs a warning.
+
 For a complete working project (with package.json, vite config, typescript config), see here: https://github.com/Lumen5/framefusion/tree/main/examples/mini-framefusion-example
 
 # Running test

@@ -58,7 +58,7 @@ export type DecoderOptions = {
     height?: number;
     pix_fmt?: string | null;
     thread_count?: number;
-} & ({ name: string; } | { demuxer: Demuxer; stream_index: number; });
+} & ({ name: string; } | { demuxer: Demuxer; stream_index: number; name?: string; });
 
 export interface FilterInputParams {
     name: string;

@@ -19,14 +19,48 @@ const VERBOSE = false;
  */
 export const RGBA_PIXEL_SIZE = 4;
 
+const NVIDIA_DECODERS: Record<string, string> = {
+    h264: 'h264_cuvid',
+    hevc: 'hevc_cuvid',
+    av1: 'av1_cuvid',
+    mpeg1video: 'mpeg1_cuvid',
+    mpeg2video: 'mpeg2_cuvid',
+    mpeg4: 'mpeg4_cuvid',
+    vc1: 'vc1_cuvid',
+};
+
+const NVIDIA_DECODER_PIXEL_FORMATS: Record<string, string> = {
+    yuv420p: 'nv12',
+    yuvj420p: 'nv12',
+    yuv420p10le: 'p010le',
+};
+
+const openNvidiaDecoder = async(demuxer: Demuxer, streamIndex: number): Promise<string | null> => {
+    const { name, format } = demuxer.streams[streamIndex].codecpar;
+    const decoderName = NVIDIA_DECODERS[name];
+    if (!decoderName || !NVIDIA_DECODER_PIXEL_FORMATS[format]) {
+        return null;
+    }
+    try {
+        await native.decoder({ demuxer, stream_index: streamIndex, name: decoderName }).flush();
+        return decoderName;
+    }
+    catch (e) {
+        console.warn(`NVIDIA decoder ${decoderName} is unavailable, using software decoding: ${e.message}`);
+        return null;
+    }
+};
+
 const createDecoder = ({
     demuxer,
     streamIndex,
     threadCount,
+    nvidiaDecoderName,
 }: {
     demuxer: Demuxer;
     streamIndex: number;
     threadCount: number;
+    nvidiaDecoderName: string | null;
 }): Decoder => {
     const commonParams = {
         width: demuxer.streams[streamIndex].codecpar.width,
@@ -34,6 +68,15 @@ const createDecoder = ({
         pix_fmt: demuxer.streams[streamIndex].codecpar.format,
         thread_count: threadCount,
     };
+
+    if (nvidiaDecoderName) {
+        return native.decoder({
+            ...commonParams,
+            demuxer: demuxer,
+            stream_index: streamIndex,
+            name: nvidiaDecoderName,
+        });
+    }
 
     if (demuxer.streams[streamIndex].codecpar.name === 'vp8') {
         return native.decoder({
@@ -62,11 +105,13 @@ const createDecoder = ({
  */
 const createFilter = async({
     stream,
+    decoderPixelFormat = stream.codecpar.format,
     outputPixelFormat,
     interpolateFps,
     interpolateMode = 'fast',
 }: {
     stream: Stream;
+    decoderPixelFormat?: string;
     outputPixelFormat: string;
     interpolateFps?: number;
     interpolateMode?: InterpolateMode;
@@ -100,7 +145,7 @@ const createFilter = async({
                 name: 'in0:v',
                 width: stream.codecpar.width,
                 height: stream.codecpar.height,
-                pixelFormat: stream.codecpar.format,
+                pixelFormat: decoderPixelFormat,
                 timeBase: stream.time_base,
                 pixelAspect: stream.sample_aspect_ratio,
             },
@@ -172,6 +217,11 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
     #threadCount = 8;
 
     /**
+     * The NVDEC decoder used instead of the software decoder, or null
+     */
+    #nvidiaDecoderName: string | null = null;
+
+    /**
      * The index of the video stream in the demuxer
      */
     #streamIndex = 0;
@@ -202,6 +252,7 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
         inputFileOrUrl,
         threadCount = 8,
         outputPixelFormat = 'rgba',
+        useNvidiaDecoder = false,
     }: ExtractorArgs): Promise<void> {
         this.#threadCount = threadCount;
         VERBOSE && console.log('inputFileOrUrl before pre-processing: ', inputFileOrUrl);
@@ -231,8 +282,14 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
         if (outputPixelFormat === 'original' && codecName !== 'vp8' && codecName !== 'vp9') {
             pixelFormat = origianlPixelFormat;
         }
+        if (useNvidiaDecoder) {
+            this.#nvidiaDecoderName = await openNvidiaDecoder(this.#demuxer, this.#streamIndex);
+        }
         this.#filterer = await createFilter({
             stream: this.#demuxer.streams[this.#streamIndex],
+            decoderPixelFormat: this.#nvidiaDecoderName
+                ? NVIDIA_DECODER_PIXEL_FORMATS[origianlPixelFormat]
+                : origianlPixelFormat,
             outputPixelFormat: pixelFormat,
         });
     }
@@ -248,7 +305,15 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
             demuxer: this.#demuxer as Demuxer,
             streamIndex: this.#streamIndex,
             threadCount: this.#threadCount,
+            nvidiaDecoderName: this.#nvidiaDecoderName,
         });
+    }
+
+    /**
+     * True when frames are decoded on the GPU with NVDEC
+     */
+    get usesNvidiaDecoder(): boolean {
+        return this.#nvidiaDecoderName !== null;
     }
 
     get duration(): number {
