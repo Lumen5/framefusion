@@ -13,7 +13,6 @@ const REQUIRED_LIBRARIES = [
     'libavfilter.a',
     'libavformat.a',
     'libavutil.a',
-    'libpostproc.a',
     'libswresample.a',
     'libswscale.a',
 ];

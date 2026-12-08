@@ -212,7 +212,6 @@ Decoder::Decoder(const Napi::CallbackInfo& info) : Napi::ObjectWrap<Decoder>(inf
 }
 
 Decoder::~Decoder() {
-    avcodec_close(context_);
     avcodec_free_context(&context_);
 }
 
