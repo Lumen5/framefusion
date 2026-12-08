@@ -10,6 +10,38 @@ namespace framefusion {
 
 namespace {
 
+bool UsesCudaDevice(const AVCodec* codec) {
+    if (!(codec->capabilities & AV_CODEC_CAP_HARDWARE)) {
+        return false;
+    }
+    for (int i = 0;; i++) {
+        const AVCodecHWConfig* config = avcodec_get_hw_config(codec, i);
+        if (config == nullptr) {
+            return false;
+        }
+        if (config->device_type == AV_HWDEVICE_TYPE_CUDA && (config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX)) {
+            return true;
+        }
+    }
+}
+
+AVBufferRef* SharedCudaDevice(Napi::Env env) {
+    AddonData* data = GetAddonData(env);
+    if (data->cudaDevice == nullptr) {
+        av_hwdevice_ctx_create(&data->cudaDevice, AV_HWDEVICE_TYPE_CUDA, nullptr, nullptr, 0);
+    }
+    return data->cudaDevice;
+}
+
+enum AVPixelFormat FirstSoftwarePixelFormat(AVCodecContext*, const enum AVPixelFormat* formats) {
+    for (; *formats != AV_PIX_FMT_NONE; formats++) {
+        if (!(av_pix_fmt_desc_get(*formats)->flags & AV_PIX_FMT_FLAG_HWACCEL)) {
+            return *formats;
+        }
+    }
+    return AV_PIX_FMT_NONE;
+}
+
 class DecodeWorker : public PromiseWorker {
 public:
     DecodeWorker(Napi::Env env, Decoder* decoder)
@@ -196,6 +228,14 @@ Napi::Value Decoder::Create(const Napi::CallbackInfo& info) {
     if (params != nullptr) {
         if (avcodec_parameters_to_context(decoder, params)) {
             printf("DEBUG: Failed to set context parameters from those provided.");
+        }
+    }
+
+    if (UsesCudaDevice(codec)) {
+        AVBufferRef* device = SharedCudaDevice(env);
+        if (device != nullptr) {
+            decoder->hw_device_ctx = av_buffer_ref(device);
+            decoder->get_format = FirstSoftwarePixelFormat;
         }
     }
 
