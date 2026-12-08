@@ -551,7 +551,7 @@ describe('FrameFusion', () => {
         const times = [0, 0.5, 2, 1, 5.3];
         const decode = async(useNvidiaDecoder: boolean) => {
             const extractor = await BeamcoderExtractor.create({
-                inputFileOrUrl: TEST_VIDEO,
+                inputFileOrUrl: './test/samples/bbb-smaller.mp4',
                 useNvidiaDecoder,
             });
             const frames = [];
