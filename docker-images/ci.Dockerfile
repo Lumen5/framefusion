@@ -1,7 +1,7 @@
 FROM ubuntu:22.04
 
 ENV DEBIAN_FRONTEND=noninteractive
-ENV npm_config_build_from_source=true
+ENV npm_config_build_from_source=@lumen5/framefusion
 
 RUN apt-get update && apt-get -y install wget xz-utils python3 build-essential pkg-config \
     nasm zlib1g-dev libvpx-dev
