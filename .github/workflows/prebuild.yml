@@ -1,0 +1,58 @@
+name: Prebuild
+
+on:
+  pull_request:
+    branches: [ "main" ]
+  workflow_call:
+
+jobs:
+  prebuild:
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            platform: linux
+            arch: x64
+          - os: ubuntu-22.04-arm
+            platform: linux
+            arch: arm64
+          - os: macos-15
+            platform: darwin
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: yarn
+
+      - name: Install system dependencies (Linux)
+        if: matrix.platform == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y libvpx-dev
+
+      - name: Install system dependencies (macOS)
+        if: matrix.platform == 'darwin'
+        run: brew install libvpx
+
+      - name: Install dependencies (skip native build)
+        run: yarn install --frozen-lockfile --ignore-scripts
+
+      - name: Download FFmpeg static libraries
+        run: node scripts/install_ffmpeg_static.js
+
+      - name: Build prebuilds
+        run: yarn build:prebuilds
+
+      - name: Smoke test
+        run: node -e "require('bindings')('framefusion').demuxer('test/samples/bbb-smaller.mp4').then(d => { if (!d.streams.length) process.exit(1); console.log(d.streams.length, d.duration); })"
+
+      - name: List prebuilds
+        run: find prebuilds -name "*.tar.gz" -ls
+
+      - name: Upload prebuild artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: prebuild-${{ matrix.platform }}-${{ matrix.arch }}
+          path: prebuilds/**/*.tar.gz

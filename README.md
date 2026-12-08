@@ -7,11 +7,13 @@ Framefusion is an experimental mp4 frame extraction library with its own native 
 
 ## Installation
 
-`yarn install` downloads static FFmpeg 5.1 libraries from [Lumen5/ffmpeg-static](https://github.com/Lumen5/ffmpeg-static) into `deps/ffmpeg` and compiles the native addon with `node-gyp`. A system FFmpeg is not used.
+On install, `prebuild-install` downloads a prebuilt native addon for Node 20, 22 or 24 from the matching GitHub release. Prebuilds are built by CI and attached to the release when it is published.
 
-Supported platforms: Linux x64, Linux arm64, macOS arm64.
+If no prebuild matches, or with `npm_config_build_from_source=true`, the install downloads static FFmpeg 5.1 libraries from [Lumen5/ffmpeg-static](https://github.com/Lumen5/ffmpeg-static) into `deps/ffmpeg` and compiles the addon with `node-gyp`. A system FFmpeg is not used.
 
-Build requirements: Python 3, a C++ toolchain and a static `libvpx`.
+Supported platforms: Linux x64, Linux arm64, macOS arm64 (macOS 15 or later).
+
+Build requirements for compiling from source: Python 3, a C++ toolchain and a static `libvpx`.
 
 ## Mac
 
@@ -27,7 +29,9 @@ sudo apt-get install -y build-essential python3 libvpx-dev
 yarn install
 ```
 
-To rebuild only the native addon: `yarn build:native`.
+To rebuild only the native addon: `yarn build:native`. To build prebuild archives into `prebuilds/`: `yarn build:prebuilds`.
+
+The GitHub release tag must equal the `version` in `package.json` (no `v` prefix).
 
 # Installing in a project
 
