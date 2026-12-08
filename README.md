@@ -80,7 +80,9 @@ const extractor = await BeamcoderExtractor.create({
 });
 ```
 
-NVDEC is used for H.264, HEVC, AV1, MPEG-1, MPEG-2, MPEG-4 Part 2 and VC-1 streams in `yuv420p`, `yuvj420p` or `yuv420p10le`. VP8 and VP9 keep using libvpx, which decodes their alpha channel. Frames are copied back to system memory, so the output formats are the same as with software decoding.
+NVDEC is used for H.264, HEVC, AV1, MPEG-1, MPEG-2, MPEG-4 Part 2 and VC-1 streams in `yuv420p`, `yuvj420p` or `yuv420p10le`. VP8 and VP9 keep using libvpx, which decodes their alpha channel. Frames are copied back to system memory. Decoders share one CUDA context per process.
+
+With `outputPixelFormat: 'original'`, 8-bit video decoded with NVDEC comes out as `nv12`, the format NVDEC produces, instead of `yuv420p`. The pixels are the same, and no conversion runs on the CPU. 10-bit video is converted from `p010le` to `yuv420p10le`. Streams that do not signal a colour range come out as `tv` instead of `unknown`. The `rgba` output is identical to software decoding.
 
 Only the Linux builds include NVDEC. They load `libcuda.so.1` and `libnvcuvid.so.1` from the NVIDIA driver at runtime. When the codec or pixel format is not supported, or the decoder cannot be opened (no NVIDIA driver or GPU, or on macOS), framefusion decodes in software. A failed open also logs a warning.
 

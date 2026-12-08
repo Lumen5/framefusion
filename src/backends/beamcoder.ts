@@ -29,6 +29,8 @@ const NVIDIA_DECODERS: Record<string, string> = {
     vc1: 'vc1_cuvid',
 };
 
+const NVIDIA_DECODER_ORIGINAL_PIXEL_FORMATS = ['nv12'];
+
 const NVIDIA_DECODER_PIXEL_FORMATS: Record<string, string> = {
     yuv420p: 'nv12',
     yuvj420p: 'nv12',
@@ -120,7 +122,8 @@ const createFilter = async({
         return null;
     }
 
-    let filterSpec = [`[in0:v]format=${stream.codecpar.format}`];
+    const filterPixelFormat = outputPixelFormat === decoderPixelFormat ? decoderPixelFormat : stream.codecpar.format;
+    let filterSpec = [`[in0:v]format=${filterPixelFormat}`];
 
     if (interpolateFps) {
         if (interpolateMode === 'high-quality') {
@@ -282,18 +285,21 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
         let pixelFormat = 'rgba';
         const origianlPixelFormat = this.#demuxer.streams[this.#streamIndex].codecpar.format;
         const codecName = this.#demuxer.streams[this.#streamIndex].codecpar.name;
-        // vp8 and vp9 this.#demuxer.streams[this.#streamIndex].codecpar.format is 'yuv420p', but the decoder outputs yuva420p
-        if (outputPixelFormat === 'original' && codecName !== 'vp8' && codecName !== 'vp9') {
-            pixelFormat = origianlPixelFormat;
-        }
         if (useNvidiaDecoderIfAvailable) {
             this.#nvidiaDecoderName = await openNvidiaDecoder(this.#demuxer, this.#streamIndex);
         }
+        const decoderPixelFormat = this.#nvidiaDecoderName
+            ? NVIDIA_DECODER_PIXEL_FORMATS[origianlPixelFormat]
+            : origianlPixelFormat;
+        // vp8 and vp9 this.#demuxer.streams[this.#streamIndex].codecpar.format is 'yuv420p', but the decoder outputs yuva420p
+        if (outputPixelFormat === 'original' && codecName !== 'vp8' && codecName !== 'vp9') {
+            pixelFormat = NVIDIA_DECODER_ORIGINAL_PIXEL_FORMATS.includes(decoderPixelFormat)
+                ? decoderPixelFormat
+                : origianlPixelFormat;
+        }
         this.#filterer = await createFilter({
             stream: this.#demuxer.streams[this.#streamIndex],
-            decoderPixelFormat: this.#nvidiaDecoderName
-                ? NVIDIA_DECODER_PIXEL_FORMATS[origianlPixelFormat]
-                : origianlPixelFormat,
+            decoderPixelFormat,
             outputPixelFormat: pixelFormat,
         });
     }
