@@ -3,6 +3,7 @@
 set -euo pipefail
 
 FFMPEG_VERSION="n9.1"
+NV_CODEC_HEADERS_VERSION="n12.1.14.0"
 
 if [ $# -ne 1 ]; then
     echo "Usage: $0 <output-dir>" >&2
@@ -21,8 +22,8 @@ else
 fi
 
 echo "Downloading FFmpeg ${FFMPEG_VERSION}..."
-curl -fsSL "https://github.com/FFmpeg/FFmpeg/archive/refs/tags/${FFMPEG_VERSION}.tar.gz" | tar -xz -C "${WORK_DIR}" --strip-components=1
-cd "${WORK_DIR}"
+mkdir -p "${WORK_DIR}/ffmpeg"
+curl -fsSL "https://github.com/FFmpeg/FFmpeg/archive/refs/tags/${FFMPEG_VERSION}.tar.gz" | tar -xz -C "${WORK_DIR}/ffmpeg" --strip-components=1
 
 CONFIGURE_FLAGS=(
     --prefix="${OUTPUT_DIR}"
@@ -61,14 +62,22 @@ case "$(uname -s)" in
         )
         ;;
     Linux)
+        echo "Installing nv-codec-headers ${NV_CODEC_HEADERS_VERSION}..."
+        mkdir -p "${WORK_DIR}/nv-codec-headers"
+        curl -fsSL "https://github.com/FFmpeg/nv-codec-headers/archive/refs/tags/${NV_CODEC_HEADERS_VERSION}.tar.gz" | tar -xz -C "${WORK_DIR}/nv-codec-headers" --strip-components=1
+        make -C "${WORK_DIR}/nv-codec-headers" PREFIX="${WORK_DIR}/nv-codec-headers-install" install
+        export PKG_CONFIG_PATH="${WORK_DIR}/nv-codec-headers-install/lib/pkgconfig${PKG_CONFIG_PATH:+:${PKG_CONFIG_PATH}}"
         CONFIGURE_FLAGS+=(
             --enable-v4l2-m2m
+            --enable-ffnvcodec
+            --enable-cuvid
             --extra-ldflags="-fPIC -Wl,--Bsymbolic -Wl,--allow-multiple-definition"
         )
         ;;
 esac
 
 echo "Configuring FFmpeg..."
+cd "${WORK_DIR}/ffmpeg"
 ./configure "${CONFIGURE_FLAGS[@]}"
 
 echo "Building FFmpeg..."

@@ -168,7 +168,11 @@ Napi::Value Decoder::Create(const Napi::CallbackInfo& info) {
             throw Napi::Error::New(env, "Stream index is out of bounds for the given format.");
         }
         params = format->streams[streamIdx]->codecpar;
-        codec = avcodec_find_decoder(params->codec_id);
+        if (options.Has("name")) {
+            codec = avcodec_find_decoder_by_name(options.Get("name").As<Napi::String>().Utf8Value().c_str());
+        } else {
+            codec = avcodec_find_decoder(params->codec_id);
+        }
     } else if (options.Has("name")) {
         std::string codecName = options.Get("name").As<Napi::String>().Utf8Value();
         codec = avcodec_find_decoder_by_name(codecName.c_str());

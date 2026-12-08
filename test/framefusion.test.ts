@@ -537,6 +537,33 @@ describe('FrameFusion', () => {
         await extractor.dispose();
     });
 
+    it.each([
+        './test/samples/bbb-smaller.mp4',
+        './test/samples/vp8-webm-with-alpha.webm',
+    ])('decodes the same frames with useNvidiaDecoderIfAvailable (%s)', async(inputFileOrUrl) => {
+        const times = [0, 0.5, 2, 1, 5.3];
+        const decode = async(useNvidiaDecoderIfAvailable: boolean) => {
+            const extractor = await BeamcoderExtractor.create({
+                inputFileOrUrl,
+                useNvidiaDecoderIfAvailable,
+            });
+            const frames = [];
+            for (const time of times) {
+                const rgba = new Uint8ClampedArray(extractor.width * extractor.height * 4);
+                await extractor.getImageDataAtTime(time, rgba);
+                frames.push(Buffer.from(rgba.buffer));
+            }
+            await extractor.dispose();
+            return frames;
+        };
+
+        const softwareFrames = await decode(false);
+        const nvidiaFrames = await decode(true);
+
+        expect(nvidiaFrames.length).toBe(softwareFrames.length);
+        nvidiaFrames.forEach((frame, i) => expect(frame.equals(softwareFrames[i])).toBe(true));
+    });
+
     // we want to skip this test in CI because it's slow
     // PERFORMANCE TEST - 158.568ms or 5.2856ms per frame
     it.skip('playback HD video', async() => {
