@@ -7,6 +7,7 @@
     "url": "https://github.com/Lumen5/framefusion"
   },
   "scripts": {
+    "install": "node scripts/install_ffmpeg_static.js && node-gyp rebuild",
     "docs": "typedoc framefusion.ts",
     "tsc": "tsc",
     "build": "tsc && vite build && tsc --declaration",
@@ -20,14 +21,17 @@
     "dev": " yarn run build && node dist/framefusion.es.js",
     "debug": " yarn run build && node --enable-source-maps --inspect-brk dist/framefusion.es.js",
     "lint": "eslint ./ --ext .js,.ts",
-    "test-in-docker": "docker build -t framefusion-test-image -f ./docker-images/ci.Dockerfile . && docker run -it framefusion-test-image"
+    "test-in-docker": "docker build -t framefusion-test-image -f ./docker-images/ci.Dockerfile . && docker run -it framefusion-test-image",
+    "build:native": "node-gyp rebuild"
   },
   "dependencies": {
-    "@lumen5/beamcoder": "^0.0.24",
+    "bindings": "^1.5.0",
     "fs-extra": "^11.1.1",
+    "node-addon-api": "^8.5.0",
     "tmp": "^0.2.1"
   },
   "devDependencies": {
+    "@types/bindings": "^1.5.5",
     "@types/chai": "^4.3.4",
     "@types/express": "^4.17.17",
     "@types/fs-extra": "^11.0.1",
@@ -71,6 +75,9 @@
     }
   },
   "files": [
-    "dist/*"
+    "dist/*",
+    "binding.gyp",
+    "native/*",
+    "scripts/install_ffmpeg_static.js"
   ]
 }

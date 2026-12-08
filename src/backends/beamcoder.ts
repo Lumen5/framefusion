@@ -3,9 +3,10 @@ import type {
     Demuxer,
     Decoder,
     Filterer,
-    Frame
-} from '@lumen5/beamcoder';
-import beamcoder from '@lumen5/beamcoder';
+    Frame,
+    Stream
+} from '../native';
+import native from '../native';
 import type { ImageData } from '../types';
 import { BaseExtractor } from '../BaseExtractor';
 import type { Extractor, ExtractorArgs, InterpolateMode } from '../../framefusion';
@@ -35,20 +36,20 @@ const createDecoder = ({
     };
 
     if (demuxer.streams[streamIndex].codecpar.name === 'vp8') {
-        return beamcoder.decoder({
+        return native.decoder({
             ...commonParams,
             name: 'libvpx',
         });
     }
 
     if (demuxer.streams[streamIndex].codecpar.name === 'vp9') {
-        return beamcoder.decoder({
+        return native.decoder({
             ...commonParams,
             name: 'libvpx-vp9',
         });
     }
 
-    return beamcoder.decoder({
+    return native.decoder({
         ...commonParams,
         demuxer: demuxer,
         stream_index: streamIndex,
@@ -65,11 +66,11 @@ const createFilter = async({
     interpolateFps,
     interpolateMode = 'fast',
 }: {
-    stream: beamcoder.Stream;
+    stream: Stream;
     outputPixelFormat: string;
     interpolateFps?: number;
     interpolateMode?: InterpolateMode;
-}): Promise<beamcoder.Filterer> => {
+}): Promise<Filterer> => {
     if (!stream.codecpar.format) {
         return null;
     }
@@ -92,7 +93,7 @@ const createFilter = async({
 
     VERBOSE && console.log(`filterSpec: ${filterSpecStr}`);
 
-    return beamcoder.filterer({
+    return native.filterer({
         filterType: 'video',
         inputParams: [
             {
@@ -119,7 +120,7 @@ const STREAM_TYPE_AUDIO = 'audio';
 const MAX_RECURSION = 5;
 
 /**
- * A simple extractor that uses beamcoder to extract frames from a video file.
+ * A simple extractor that uses FFmpeg to extract frames from a video file.
  */
 export class BeamcoderExtractor extends BaseExtractor implements Extractor {
     /**
@@ -216,8 +217,7 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
             inputFileOrUrl = 'file:' + inputFileOrUrl;
         }
         VERBOSE && console.log('inputFileOrUrl after pre-processing: ', inputFileOrUrl);
-        VERBOSE && console.log('beamcoder.protocols(): ', JSON.stringify(beamcoder.protocols()));
-        this.#demuxer = await beamcoder.demuxer(inputFileOrUrl);
+        this.#demuxer = await native.demuxer(inputFileOrUrl);
         VERBOSE && console.log('demuxer creation succeeded.');
         this.#streamIndex = this.#demuxer.streams.findIndex(stream => stream.codecpar.codec_type === STREAM_TYPE_VIDEO);
 
@@ -279,10 +279,10 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
     }
 
     /**
-     * Get the beamcoder Frame for a given time in seconds
+     * Get the decoded Frame for a given time in seconds
      * @param targetTime
      */
-    async getFrameAtTime(targetTime: number): Promise<beamcoder.Frame> {
+    async getFrameAtTime(targetTime: number): Promise<Frame> {
         VERBOSE && console.log(`getFrameAtTime time(s)=${targetTime}`);
         const targetPts = Math.round(this._timeToPTS(targetTime));
         return this._getFrameAtPts(targetPts);
@@ -339,7 +339,7 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
      * the targetPTS. We use it to further move away from the requested PTS to find a frame. The allows use to read
      * additional packets and find a frame that is closer to the targetPTS.
      */
-    async _getFrameAtPts(targetPTS: number, SeekPTSOffset = 0): Promise<beamcoder.Frame> {
+    async _getFrameAtPts(targetPTS: number, SeekPTSOffset = 0): Promise<Frame> {
         VERBOSE && console.log('_getFrameAtPts', targetPTS, 'seekPTSOffset', SeekPTSOffset, 'duration', this.duration);
         this.#packetReadCount = 0;
 
@@ -415,7 +415,7 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
                 VERBOSE && console.log('filteredFrames', filteredFrames.length, 'filteredFrames.pts:', JSON.stringify(filteredFrames.map(f => f.pts)), '-> target.pts:', targetPTS);
 
                 // get the closest frame to our target presentation timestamp (PTS)
-                // Beamcoder returns decoded packet frames as follows: [1000, 2000, 3000, 4000]
+                // The decoder returns packet frames as follows: [1000, 2000, 3000, 4000]
                 // If we're looking for a frame at 0, we want to return the frame at 1000
                 // If we're looking for a frame at 2500, we want to return the frame at 2000
                 const closestFrame = (this.#packetReadCount === 1 && filteredFrames[0].pts > targetPTS)
@@ -528,7 +528,7 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
         return packet as Packet;
     }
 
-    static _setFrameDataToRGBABufferTarget(frame: beamcoder.Frame, rgbaBufferTarget: Uint8ClampedArray) {
+    static _setFrameDataToRGBABufferTarget(frame: Frame, rgbaBufferTarget: Uint8ClampedArray) {
         const sourceLineSize = frame.linesize as unknown as number;
         // frame.data can contain multiple "planes" in other colorspaces, but in rgba, there is just one "plane", so
         // our data is in frame.data[0]

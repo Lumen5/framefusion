@@ -1,7 +1,5 @@
 FROM ubuntu:22.04
 
-WORKDIR /ffmpeg-temp
-
 ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && apt-get -y install wget xz-utils python3 build-essential pkg-config \
@@ -24,10 +22,5 @@ RUN . "$HOME/.nvm/nvm.sh"\
 
 ADD . /framefusion
 WORKDIR /framefusion
-
-ENV CPATH="/framefusion/.framefusion-ffmpeg/ffmpeg/include/"
-ENV PKG_CONFIG_PATH="/framefusion/.framefusion-ffmpeg/ffmpeg/lib/pkgconfig/"
-
-RUN ./scripts/install_beamcoder_dependencies.sh
 
 ENTRYPOINT . "$HOME/.nvm/nvm.sh" && yarn install --frozen-lockfile && yarn run test run && yarn run lint

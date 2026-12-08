@@ -2,40 +2,32 @@
 
 Dump mp4 frames at specific times in node.
 
-Framefusion is an experimental mp4 frame extraction library based on [beamcoder](https://github.com/Streampunk/beamcoder).
+Framefusion is an experimental mp4 frame extraction library with its own native FFmpeg bindings (originally ported from [beamcoder](https://github.com/Streampunk/beamcoder)).
 
 
 ## Installation
 
+`yarn install` downloads static FFmpeg 5.1 libraries from [Lumen5/ffmpeg-static](https://github.com/Lumen5/ffmpeg-static) into `deps/ffmpeg` and compiles the native addon with `node-gyp`. A system FFmpeg is not used.
+
+Supported platforms: Linux x64, Linux arm64, macOS arm64.
+
+Build requirements: Python 3, a C++ toolchain and a static `libvpx`.
+
 ## Mac
 
-First, make sure you don't have ffmpeg other than 5
-
 ```
-brew uninstall ffmpeg
-```
-
-```
-brew uninstall ffmpeg@6
-```
-
-Then `yarn install` should install any required dependencies:
-
-```
+brew install libvpx pkg-config
 yarn install
 ```
 
 ## Linux
 
-You need to install ffmpeg libraries before installing. You can refer to [install_beamcoder_dependencies.sh](https://github.com/Lumen5/framefusion/blob/main/scripts/install_beamcoder_dependencies.sh).
-
-When installing, provide the path to ffmpeg (Unless it's already in system path).
-
 ```
-export CPATH="/PATH_TO_FFMPEG/include/"
-export PKG_CONFIG_PATH="/PATH_TO_FFMPEG/lib/pkgconfig/"
+sudo apt-get install -y build-essential python3 libvpx-dev
 yarn install
 ```
+
+To rebuild only the native addon: `yarn build:native`.
 
 # Installing in a project
 
@@ -91,7 +83,7 @@ We also want to build the library in a way that we can provide different backend
 
 Only point 1 is implemented so far (Extracting frames from videos).
 
-We also only provide a beamcoder backend and we still have to figure out how we can swap backends and skip compiling beamcoder. This could be through different npm packages.
+We also only provide one FFmpeg backend (`BeamcoderExtractor`, the name is kept for compatibility) and we still have to figure out how we can swap backends. This could be through different npm packages.
 
 # Contributing
 
