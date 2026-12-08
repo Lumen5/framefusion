@@ -9,7 +9,7 @@ Framefusion is an experimental mp4 frame extraction library with its own native 
 
 On install, `prebuild-install` downloads a prebuilt native addon for Node 20, 22 or 24 from the matching GitHub release. Prebuilds are built by CI and attached to the release when it is published.
 
-If no prebuild matches, or with `npm_config_build_from_source=@lumen5/framefusion`, the install compiles the addon with `node-gyp` against static FFmpeg 5.1 libraries in `deps/ffmpeg`. Those libraries are downloaded from the same GitHub release, or built from source with [ffmpeg/build.sh](ffmpeg/build.sh) when the release has no matching archive. A system FFmpeg is not used.
+If no prebuild matches, or with `npm_config_build_from_source=@lumen5/framefusion`, the install compiles the addon with `node-gyp` against static FFmpeg 9.1 libraries in `deps/ffmpeg`. Those libraries are downloaded from the same GitHub release, or built from source with [ffmpeg/build.sh](ffmpeg/build.sh) when the release has no matching archive. A system FFmpeg is not used.
 
 Supported platforms: Linux x64, Linux arm64, macOS arm64 (macOS 15 or later).
 

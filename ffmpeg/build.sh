@@ -2,7 +2,7 @@
 
 set -euo pipefail
 
-FFMPEG_VERSION="n5.1.4"
+FFMPEG_VERSION="n9.1"
 
 if [ $# -ne 1 ]; then
     echo "Usage: $0 <output-dir>" >&2
@@ -29,7 +29,6 @@ CONFIGURE_FLAGS=(
     --disable-shared
     --enable-static
     --enable-gpl
-    --enable-postproc
     --enable-libvpx
     --disable-programs
     --disable-doc

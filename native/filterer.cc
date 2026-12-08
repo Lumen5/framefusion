@@ -108,20 +108,21 @@ private:
                     return false;
                 }
             }
-            AVFilterContext* context = nullptr;
-            int ret = avfilter_graph_create_filter(&context, buffersink, it->name.c_str(), nullptr,
-                                                   nullptr, graph_->graph);
-            if (ret < 0) {
+            AVFilterContext* context = avfilter_graph_alloc_filter(graph_->graph, buffersink, it->name.c_str());
+            if (context == nullptr) {
                 SetError("Failed to allocate sink filter graph.");
                 return false;
             }
             if (it->hasPixelFormat) {
-                const AVPixelFormat pixelFormats[] = {it->pixelFormat, AV_PIX_FMT_NONE};
-                ret = av_opt_set_int_list(context, "pix_fmts", pixelFormats, AV_PIX_FMT_NONE,
-                                          AV_OPT_SEARCH_CHILDREN);
+                int ret = av_opt_set_array(context, "pixel_formats", AV_OPT_SEARCH_CHILDREN, 0, 1,
+                                           AV_OPT_TYPE_PIXEL_FMT, &it->pixelFormat);
                 if (ret < 0) {
                     av_log(nullptr, AV_LOG_ERROR, "Cannot set output pixel format\n");
                 }
+            }
+            if (avfilter_init_dict(context, nullptr) < 0) {
+                SetError("Failed to allocate sink filter graph.");
+                return false;
             }
             graph_->sinks.insert(graph_->sinks.begin(), {it->name, context});
             AVFilterInOut* linked = LinkInOut(it->name, context, *inputs);
