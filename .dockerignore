@@ -1,2 +1,6 @@
 **/.git
 **/node_modules
+build
+deps
+prebuilds
+ffmpeg-dist

@@ -12,3 +12,7 @@ __image_snapshots__/__diff_output__/**
 # We are using yarn, this is a npm file
 package-lock.json
 __diff_output__
+build/
+deps/
+prebuilds/
+ffmpeg-dist/

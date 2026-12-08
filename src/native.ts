@@ -1,0 +1,101 @@
+import bindings from 'bindings';
+
+export type Rational = [number, number];
+
+export interface CodecPar {
+    codec_type: string;
+    name: string;
+    format: string | null;
+    width: number;
+    height: number;
+}
+
+export interface Stream {
+    time_base: Rational;
+    duration: number | null;
+    sample_aspect_ratio: Rational;
+    codecpar: CodecPar;
+}
+
+export interface Packet {
+    pts: number | null;
+    stream_index: number;
+}
+
+export interface Frame {
+    pts: number | null;
+    best_effort_timestamp: number | null;
+    width: number;
+    height: number;
+    format: string | null;
+    linesize: number[];
+    data: Buffer[];
+    color_range: string;
+    color_primaries: string;
+    color_trc: string;
+    colorspace: string;
+}
+
+export interface Demuxer {
+    streams: Stream[];
+    duration: number;
+    read(): Promise<Packet | null>;
+    seek(options: { stream_index: number; timestamp: number; any?: boolean; }): Promise<null>;
+    forceClose(): void;
+}
+
+export interface DecodedFrames {
+    frames: Frame[];
+}
+
+export interface Decoder {
+    decode(packet: Packet | Packet[]): Promise<DecodedFrames>;
+    flush(): Promise<DecodedFrames>;
+}
+
+export type DecoderOptions = {
+    width?: number;
+    height?: number;
+    pix_fmt?: string | null;
+    thread_count?: number;
+} & ({ name: string; } | { demuxer: Demuxer; stream_index: number; });
+
+export interface FilterInputParams {
+    name: string;
+    width: number;
+    height: number;
+    pixelFormat: string;
+    timeBase: Rational;
+    pixelAspect: Rational;
+}
+
+export interface FilterOutputParams {
+    name: string;
+    pixelFormat?: string;
+}
+
+export interface FiltererOptions {
+    filterType: 'video';
+    inputParams: FilterInputParams[];
+    outputParams: FilterOutputParams[];
+    filterSpec: string;
+}
+
+export interface NamedFrames {
+    name: string;
+    frames: Frame[];
+}
+
+export interface Filterer {
+    filter(inputs: NamedFrames[]): Promise<NamedFrames[]>;
+}
+
+interface NativeBinding {
+    demuxer(url: string): Promise<Demuxer>;
+    decoder(options: DecoderOptions): Decoder;
+    filterer(options: FiltererOptions): Promise<Filterer>;
+}
+
+const native: NativeBinding = bindings('framefusion');
+
+export default native;

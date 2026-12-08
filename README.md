@@ -2,40 +2,44 @@
 
 Dump mp4 frames at specific times in node.
 
-Framefusion is an experimental mp4 frame extraction library based on [beamcoder](https://github.com/Streampunk/beamcoder).
+Framefusion is an experimental mp4 frame extraction library with its own native FFmpeg bindings (originally ported from [beamcoder](https://github.com/Streampunk/beamcoder)).
 
 
 ## Installation
 
+On install, `prebuild-install` downloads a prebuilt native addon for Node 20, 22 or 24 from the matching GitHub release. Prebuilds are built by CI and attached to the release when it is published.
+
+If no prebuild matches, or with `npm_config_build_from_source=@lumen5/framefusion`, the install compiles the addon with `node-gyp` against static FFmpeg 5.1 libraries in `deps/ffmpeg`. Those libraries are downloaded from the same GitHub release, or built from source with [ffmpeg/build.sh](ffmpeg/build.sh) when the release has no matching archive. A system FFmpeg is not used.
+
+Supported platforms: Linux x64, Linux arm64, macOS arm64 (macOS 15 or later).
+
+Build requirements for compiling from source: Python 3, a C++ toolchain, `curl`, `pkg-config` and a static `libvpx`.
+
 ## Mac
 
-First, make sure you don't have ffmpeg other than 5
-
 ```
-brew uninstall ffmpeg
-```
-
-```
-brew uninstall ffmpeg@6
-```
-
-Then `yarn install` should install any required dependencies:
-
-```
+brew install libvpx pkg-config
 yarn install
 ```
 
 ## Linux
 
-You need to install ffmpeg libraries before installing. You can refer to [install_beamcoder_dependencies.sh](https://github.com/Lumen5/framefusion/blob/main/scripts/install_beamcoder_dependencies.sh).
-
-When installing, provide the path to ffmpeg (Unless it's already in system path).
-
 ```
-export CPATH="/PATH_TO_FFMPEG/include/"
-export PKG_CONFIG_PATH="/PATH_TO_FFMPEG/lib/pkgconfig/"
+sudo apt-get install -y build-essential python3 curl pkg-config libvpx-dev
 yarn install
 ```
+
+## FFmpeg
+
+[ffmpeg/build.sh](ffmpeg/build.sh) is the only place where the FFmpeg version and `configure` flags are defined. Autodetection is disabled, so the result does not depend on what is installed on the build machine.
+
+- `yarn build:ffmpeg` builds FFmpeg from source into `deps/ffmpeg`.
+- `yarn build:native` rebuilds only the native addon.
+- `yarn build:prebuilds` builds prebuild archives into `prebuilds/`.
+
+Archives of the FFmpeg libraries are named after a hash of the `ffmpeg/` directory. Any change there makes CI and installs build FFmpeg again instead of reusing old libraries.
+
+The GitHub release tag must equal the `version` in `package.json` (no `v` prefix).
 
 # Installing in a project
 
@@ -91,7 +95,7 @@ We also want to build the library in a way that we can provide different backend
 
 Only point 1 is implemented so far (Extracting frames from videos).
 
-We also only provide a beamcoder backend and we still have to figure out how we can swap backends and skip compiling beamcoder. This could be through different npm packages.
+We also only provide one FFmpeg backend (`BeamcoderExtractor`, the name is kept for compatibility) and we still have to figure out how we can swap backends. This could be through different npm packages.
 
 # Contributing
 

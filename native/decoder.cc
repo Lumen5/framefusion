@@ -1,0 +1,255 @@
+#include "decoder.h"
+
+#include <cstdio>
+#include <vector>
+
+#include "demuxer.h"
+#include "media.h"
+
+namespace framefusion {
+
+namespace {
+
+class DecodeWorker : public PromiseWorker {
+public:
+    DecodeWorker(Napi::Env env, Decoder* decoder)
+        : PromiseWorker(env), context_(decoder->context()), decoderRef_(Napi::Persistent(decoder->Value())) {}
+
+    ~DecodeWorker() override {
+        for (AVFrame* frame : frames_) {
+            av_frame_free(&frame);
+        }
+    }
+
+    void AddPacket(Napi::Object packetObject, AVPacket* packet) {
+        packetRefs_.push_back(Napi::Persistent(packetObject));
+        packets_.push_back(packet);
+    }
+
+    void AddFlushPacket() {
+        packets_.push_back(nullptr);
+    }
+
+    size_t PacketCount() const { return packets_.size(); }
+
+protected:
+    void Execute() override {
+        int ret = 0;
+        for (AVPacket* packet : packets_) {
+        bump:
+            ret = avcodec_send_packet(context_, packet);
+            switch (ret) {
+            case AVERROR(EAGAIN): {
+                AVFrame* frame = av_frame_alloc();
+                avcodec_receive_frame(context_, frame);
+                frames_.push_back(frame);
+                goto bump;
+            }
+            case AVERROR_EOF:
+                SetError("The decoder has been flushed, and no new packets can be sent to it.");
+                return;
+            case AVERROR(EINVAL):
+                if ((ret = avcodec_open2(context_, context_->codec, nullptr))) {
+                    SetError(AvErrorMessage("Problem opening decoder: ", ret));
+                    return;
+                }
+                goto bump;
+            case AVERROR(ENOMEM):
+                SetError("Failed to add packet to internal queue.");
+                return;
+            case 0:
+                break;
+            default:
+                SetError(AvErrorMessage("Error sending packet: ", ret));
+                return;
+            }
+        }
+
+        AVFrame* frame = av_frame_alloc();
+        do {
+            ret = avcodec_receive_frame(context_, frame);
+            if (ret == 0) {
+                frames_.push_back(frame);
+                frame = av_frame_alloc();
+            }
+        } while (ret == 0);
+        av_frame_free(&frame);
+    }
+
+    Napi::Value Result() override {
+        Napi::Env env = Env();
+        Napi::Array frames = Napi::Array::New(env, frames_.size());
+        for (uint32_t i = 0; i < frames_.size(); i++) {
+            AVFrame* frame = frames_[i];
+            frames_[i] = nullptr;
+            frames.Set(i, Frame::Create(env, frame));
+        }
+        Napi::Object result = Napi::Object::New(env);
+        result.Set("frames", frames);
+        return result;
+    }
+
+private:
+    AVCodecContext* context_;
+    Napi::ObjectReference decoderRef_;
+    std::vector<Napi::ObjectReference> packetRefs_;
+    std::vector<AVPacket*> packets_;
+    std::vector<AVFrame*> frames_;
+};
+
+void ApplyOptions(Napi::Env env, AVCodecContext* context, Napi::Object options) {
+    if (options.Has("width")) {
+        Napi::Value width = options.Get("width");
+        if (!width.IsNumber()) {
+            throw Napi::Error::New(env, "A number is required to set the width property.");
+        }
+        context->width = width.As<Napi::Number>().Int32Value();
+    }
+    if (options.Has("height")) {
+        Napi::Value height = options.Get("height");
+        if (!height.IsNumber()) {
+            throw Napi::Error::New(env, "A number is required to set the height property.");
+        }
+        context->height = height.As<Napi::Number>().Int32Value();
+    }
+    if (options.Has("pix_fmt")) {
+        Napi::Value pixFmt = options.Get("pix_fmt");
+        if (pixFmt.IsNull() || pixFmt.IsUndefined()) {
+            context->pix_fmt = AV_PIX_FMT_NONE;
+        } else {
+            if (!pixFmt.IsString()) {
+                throw Napi::Error::New(env, "A string is required to set the pix_fmt property.");
+            }
+            AVPixelFormat format = av_get_pix_fmt(pixFmt.As<Napi::String>().Utf8Value().c_str());
+            if (format == AV_PIX_FMT_NONE) {
+                throw Napi::Error::New(env, "Pixel format name is not known.");
+            }
+            context->pix_fmt = format;
+        }
+    }
+    if (options.Has("thread_count")) {
+        Napi::Value threadCount = options.Get("thread_count");
+        if (!threadCount.IsNumber()) {
+            throw Napi::Error::New(env, "A number is required to set the thread_count property.");
+        }
+        context->thread_count = threadCount.As<Napi::Number>().Int32Value();
+    }
+}
+
+}  // namespace
+
+Napi::Function Decoder::Init(Napi::Env env) {
+    return DefineClass(env, "Decoder", {
+        InstanceMethod<&Decoder::Decode>("decode"),
+        InstanceMethod<&Decoder::Flush>("flush"),
+    });
+}
+
+Napi::Value Decoder::Create(const Napi::CallbackInfo& info) {
+    Napi::Env env = info.Env();
+    if (info.Length() != 1) {
+        throw Napi::Error::New(env, "Decoder requires a single options object.");
+    }
+    if (!info[0].IsObject() || info[0].IsArray()) {
+        throw Napi::Error::New(env, "Decoder must be configured with a single parameter, an options object.");
+    }
+    Napi::Object options = info[0].As<Napi::Object>();
+
+    const AVCodec* codec = nullptr;
+    AVCodecParameters* params = nullptr;
+    if (options.Has("demuxer") && options.Has("stream_index")) {
+        Demuxer* demuxer = Demuxer::FromValue(options.Get("demuxer"));
+        if (demuxer == nullptr || demuxer->context() == nullptr) {
+            throw Napi::Error::New(env, "The 'demuxer' option must be an open demuxer.");
+        }
+        AVFormatContext* format = demuxer->context();
+        int streamIdx = options.Get("stream_index").As<Napi::Number>().Int32Value();
+        if (streamIdx < 0 || streamIdx >= static_cast<int>(format->nb_streams)) {
+            throw Napi::Error::New(env, "Stream index is out of bounds for the given format.");
+        }
+        params = format->streams[streamIdx]->codecpar;
+        codec = avcodec_find_decoder(params->codec_id);
+    } else if (options.Has("name")) {
+        std::string codecName = options.Get("name").As<Napi::String>().Utf8Value();
+        codec = avcodec_find_decoder_by_name(codecName.c_str());
+        if (codec == nullptr) {
+            const AVCodecDescriptor* codecDesc = avcodec_descriptor_get_by_name(codecName.c_str());
+            if (codecDesc != nullptr) {
+                codec = avcodec_find_decoder(codecDesc->id);
+            }
+        }
+    } else {
+        throw Napi::Error::New(env, "Decoder must be identified with a 'codec_id' or a 'name'.");
+    }
+    if (codec == nullptr) {
+        throw Napi::Error::New(env, "Failed to find a decoder from it's name.");
+    }
+
+    AVCodecContext* decoder = avcodec_alloc_context3(codec);
+    if (decoder == nullptr) {
+        throw Napi::Error::New(env, "Problem allocating decoder context.");
+    }
+    if (params != nullptr) {
+        if (avcodec_parameters_to_context(decoder, params)) {
+            printf("DEBUG: Failed to set context parameters from those provided.");
+        }
+    }
+
+    try {
+        ApplyOptions(env, decoder, options);
+    } catch (...) {
+        avcodec_free_context(&decoder);
+        throw;
+    }
+    return GetAddonData(env)->decoder.New({Napi::External<AVCodecContext>::New(env, decoder)});
+}
+
+Decoder::Decoder(const Napi::CallbackInfo& info) : Napi::ObjectWrap<Decoder>(info) {
+    if (info.Length() != 1 || !info[0].IsExternal()) {
+        throw Napi::TypeError::New(info.Env(), "Decoder cannot be constructed directly.");
+    }
+    context_ = info[0].As<Napi::External<AVCodecContext>>().Data();
+}
+
+Decoder::~Decoder() {
+    avcodec_close(context_);
+    avcodec_free_context(&context_);
+}
+
+Napi::Value Decoder::Decode(const Napi::CallbackInfo& info) {
+    Napi::Env env = info.Env();
+    if (info.Length() == 0) {
+        throw Napi::Error::New(env, "Decode call requires one or more packets.");
+    }
+    auto worker = std::make_unique<DecodeWorker>(env, this);
+    auto addPacket = [&](Napi::Value value, const char* message) {
+        Packet* packet = Packet::FromValue(value);
+        if (packet == nullptr) {
+            throw Napi::Error::New(env, message);
+        }
+        worker->AddPacket(value.As<Napi::Object>(), packet->packet());
+    };
+    if (info[0].IsArray()) {
+        Napi::Array packets = info[0].As<Napi::Array>();
+        for (uint32_t i = 0; i < packets.Length(); i++) {
+            addPacket(packets.Get(i), "All passed values in an array must be of type packet.");
+        }
+    } else {
+        for (size_t i = 0; i < info.Length(); i++) {
+            addPacket(info[i], "All passed packets as arguments must be of type packet.");
+        }
+    }
+    return worker.release()->Start();
+}
+
+Napi::Value Decoder::Flush(const Napi::CallbackInfo& info) {
+    Napi::Env env = info.Env();
+    if (info.Length() != 0) {
+        throw Napi::Error::New(env, "Decode flush takes no arguments.");
+    }
+    auto worker = std::make_unique<DecodeWorker>(env, this);
+    worker->AddFlushPacket();
+    return worker.release()->Start();
+}
+
+}  // namespace framefusion
