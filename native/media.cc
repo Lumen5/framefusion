@@ -121,31 +121,23 @@ Frame::~Frame() {
 Napi::Array Frame::DataBuffers(Napi::Env env) const {
     Napi::Array array = Napi::Array::New(env);
 
-    uint8_t* data = frame_->data[0];
-    AVBufferRef* ref = frame_->buf[0] ? av_buffer_ref(frame_->buf[0]) : nullptr;
-    size_t size = ref ? ref->size : 0;
-    uint32_t current = 0;
-    for (int x = 1; x < AV_NUM_DATA_POINTERS; x++) {
-        if (frame_->data[x] == nullptr) {
+    size_t sizes[4] = {};
+    ptrdiff_t linesizes[4] = {};
+    for (int plane = 0; plane < 4; plane++) {
+        linesizes[plane] = frame_->linesize[plane];
+    }
+    if (av_image_fill_plane_sizes(sizes, static_cast<AVPixelFormat>(frame_->format), frame_->height, linesizes) < 0) {
+        return array;
+    }
+
+    for (uint32_t plane = 0; plane < 4 && frame_->data[plane] != nullptr; plane++) {
+        AVBufferRef* buffer = av_frame_get_plane_buffer(frame_, plane);
+        if (buffer == nullptr) {
+            array.Set(plane, Napi::Buffer<uint8_t>::Copy(env, frame_->data[plane], sizes[plane]));
             continue;
         }
-        size_t bufferSize = size;
-        if (frame_->buf[x] == nullptr) {
-            bufferSize = frame_->data[x] - frame_->data[x - 1];
-        }
-        array.Set(current, Napi::Buffer<uint8_t>::New(env, data, bufferSize, ReleaseBufferRef, ref));
-        data = frame_->data[x];
-        if (frame_->buf[x]) {
-            ref = av_buffer_ref(frame_->buf[x]);
-            size = ref->size;
-        } else {
-            ref = nullptr;
-            size -= frame_->data[x] - frame_->data[x - 1];
-        }
-        current++;
-    }
-    if (data) {
-        array.Set(current, Napi::Buffer<uint8_t>::New(env, data, size, ReleaseBufferRef, ref));
+        array.Set(plane, Napi::Buffer<uint8_t>::New(env, frame_->data[plane], sizes[plane], ReleaseBufferRef,
+                                                    av_buffer_ref(buffer)));
     }
     return array;
 }

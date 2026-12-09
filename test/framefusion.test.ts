@@ -9,6 +9,8 @@ import { toMatchImageSnapshot } from 'jest-image-snapshot';
 import { createCanvas, createImageData } from 'canvas';
 import httpServer from 'http-server';
 import { BeamcoderExtractor } from '../src/backends/beamcoder';
+import native from '../src/native';
+import type { Frame } from '../src/native';
 
 declare global {
     // eslint-disable-next-line @typescript-eslint/no-namespace
@@ -562,6 +564,49 @@ describe('FrameFusion', () => {
 
         expect(nvidiaFrames.length).toBe(softwareFrames.length);
         nvidiaFrames.forEach((frame, i) => expect(frame.equals(softwareFrames[i])).toBe(true));
+    });
+
+    it.each([
+        ['./test/samples/bbb-smaller.mp4', 'yuv420p'],
+        ['./test/samples/vp8-webm-with-alpha.webm', 'yuva420p'],
+        ['./test/samples/vp9-webm-with-alpha.webm', 'yuva420p'],
+    ])('returns decoder frames without conversion in original output mode (%s)', async(inputFileOrUrl, format) => {
+        const toRgba = async(frame: Frame) => {
+            const filterer = await native.filterer({
+                filterType: 'video',
+                inputParams: [{
+                    name: 'in0:v',
+                    width: frame.width,
+                    height: frame.height,
+                    pixelFormat: frame.format,
+                    timeBase: [1, 1000],
+                    pixelAspect: [1, 1],
+                }],
+                outputParams: [{ name: 'out0:v', pixelFormat: 'rgba' }],
+                filterSpec: '[in0:v]format=rgba[out0:v]',
+            });
+            const [rgbaFrame] = (await filterer.filter([{ name: 'in0:v', frames: [frame] }]))[0].frames;
+            const rgba = new Uint8ClampedArray(frame.width * frame.height * 4);
+            BeamcoderExtractor._setFrameDataToRGBABufferTarget(rgbaFrame, rgba);
+            return Buffer.from(rgba.buffer);
+        };
+        const originalExtractor = await BeamcoderExtractor.create({ inputFileOrUrl, outputPixelFormat: 'original' });
+        const rgbaExtractor = await BeamcoderExtractor.create({ inputFileOrUrl });
+
+        for (const time of [0, 0.5, 1.2]) {
+            const { frame } = await originalExtractor.getImageDataAtTime(time) as unknown as { frame: Frame; };
+            const rgba = new Uint8ClampedArray(rgbaExtractor.width * rgbaExtractor.height * 4);
+            await rgbaExtractor.getImageDataAtTime(time, rgba);
+
+            const chromaRows = Math.ceil(frame.height / 2);
+            const rows = [frame.height, chromaRows, chromaRows, frame.height].slice(0, frame.data.length);
+            expect(frame.format).toBe(format);
+            expect(frame.data.map(plane => plane.length)).toEqual(rows.map((r, i) => frame.linesize[i] * r));
+            expect((await toRgba(frame)).equals(Buffer.from(rgba.buffer))).toBe(true);
+        }
+
+        await originalExtractor.dispose();
+        await rgbaExtractor.dispose();
     });
 
     // we want to skip this test in CI because it's slow
