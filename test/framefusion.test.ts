@@ -609,6 +609,71 @@ describe('FrameFusion', () => {
         await rgbaExtractor.dispose();
     });
 
+    it('releases a returned frame on the next request after it leaves the cache', async() => {
+        // Arrange
+        const extractor = await BeamcoderExtractor.create({ inputFileOrUrl: TEST_VIDEO, outputPixelFormat: 'original' });
+        const { frame } = await extractor.getImageDataAtTime(0) as unknown as { frame: Frame; };
+
+        // Act
+        await extractor.getImageDataAtTime(5);
+        const planesUntilNextRequest = frame.data.length;
+        await extractor.getImageDataAtTime(5.1);
+
+        // Assert
+        expect(planesUntilNextRequest).toBe(3);
+        expect(frame.data).toEqual([]);
+        expect(frame.linesize).toEqual([]);
+
+        // Cleanup
+        await extractor.dispose();
+    });
+
+    it('keeps a returned frame while it is still cached', async() => {
+        // Arrange
+        const extractor = await BeamcoderExtractor.create({ inputFileOrUrl: TEST_VIDEO, outputPixelFormat: 'original' });
+        const { frame } = await extractor.getImageDataAtTime(1) as unknown as { frame: Frame; };
+
+        // Act
+        const { frame: again } = await extractor.getImageDataAtTime(1) as unknown as { frame: Frame; };
+        await extractor.getImageDataAtTime(1 + 1 / FPS);
+
+        // Assert
+        expect(again).toBe(frame);
+        expect(frame.data.length).toBe(3);
+
+        // Cleanup
+        await extractor.dispose();
+    });
+
+    it('releases every frame on dispose', async() => {
+        // Arrange
+        const extractor = await BeamcoderExtractor.create({ inputFileOrUrl: TEST_VIDEO, outputPixelFormat: 'original' });
+        const { frame } = await extractor.getImageDataAtTime(1) as unknown as { frame: Frame; };
+
+        // Act
+        await extractor.dispose();
+
+        // Assert
+        expect(frame.data).toEqual([]);
+    });
+
+    it('refuses to decode with a closed decoder', async() => {
+        // Arrange
+        const demuxer = await native.demuxer(`file:${TEST_VIDEO}`);
+        const streamIndex = demuxer.streams.findIndex(stream => stream.codecpar.codec_type === 'video');
+        const decoder = native.decoder({ demuxer, stream_index: streamIndex });
+        await decoder.flush();
+
+        // Act
+        decoder.close();
+
+        // Assert
+        expect(() => decoder.flush()).toThrow('Decoder is closed.');
+
+        // Cleanup
+        demuxer.forceClose();
+    });
+
     // we want to skip this test in CI because it's slow
     // PERFORMANCE TEST - 158.568ms or 5.2856ms per frame
     it.skip('playback HD video', async() => {

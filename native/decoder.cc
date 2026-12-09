@@ -45,12 +45,15 @@ enum AVPixelFormat FirstSoftwarePixelFormat(AVCodecContext*, const enum AVPixelF
 class DecodeWorker : public PromiseWorker {
 public:
     DecodeWorker(Napi::Env env, Decoder* decoder)
-        : PromiseWorker(env), context_(decoder->context()), decoderRef_(Napi::Persistent(decoder->Value())) {}
+        : PromiseWorker(env), decoder_(decoder), context_(decoder->context()), decoderRef_(Napi::Persistent(decoder->Value())) {
+        decoder_->WorkStarted();
+    }
 
     ~DecodeWorker() override {
         for (AVFrame* frame : frames_) {
             av_frame_free(&frame);
         }
+        decoder_->WorkFinished();
     }
 
     void AddPacket(Napi::Object packetObject, AVPacket* packet) {
@@ -122,6 +125,7 @@ protected:
     }
 
 private:
+    Decoder* decoder_;
     AVCodecContext* context_;
     Napi::ObjectReference decoderRef_;
     std::vector<Napi::ObjectReference> packetRefs_;
@@ -174,6 +178,7 @@ Napi::Function Decoder::Init(Napi::Env env) {
     return DefineClass(env, "Decoder", {
         InstanceMethod<&Decoder::Decode>("decode"),
         InstanceMethod<&Decoder::Flush>("flush"),
+        InstanceMethod<&Decoder::Close>("close"),
     });
 }
 
@@ -259,8 +264,24 @@ Decoder::~Decoder() {
     avcodec_free_context(&context_);
 }
 
+void Decoder::RequireOpen(Napi::Env env) const {
+    if (context_ == nullptr) {
+        throw Napi::Error::New(env, "Decoder is closed.");
+    }
+}
+
+Napi::Value Decoder::Close(const Napi::CallbackInfo& info) {
+    Napi::Env env = info.Env();
+    if (pendingWork_ > 0) {
+        throw Napi::Error::New(env, "Decoder cannot be closed while it is decoding.");
+    }
+    avcodec_free_context(&context_);
+    return env.Undefined();
+}
+
 Napi::Value Decoder::Decode(const Napi::CallbackInfo& info) {
     Napi::Env env = info.Env();
+    RequireOpen(env);
     if (info.Length() == 0) {
         throw Napi::Error::New(env, "Decode call requires one or more packets.");
     }
@@ -287,6 +308,7 @@ Napi::Value Decoder::Decode(const Napi::CallbackInfo& info) {
 
 Napi::Value Decoder::Flush(const Napi::CallbackInfo& info) {
     Napi::Env env = info.Env();
+    RequireOpen(env);
     if (info.Length() != 0) {
         throw Napi::Error::New(env, "Decode flush takes no arguments.");
     }

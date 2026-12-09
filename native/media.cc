@@ -25,6 +25,9 @@ Napi::Value GetFrameLinesize(const Napi::CallbackInfo& info) {
     Frame* frame = static_cast<Frame*>(info.Data());
     Napi::Env env = info.Env();
     Napi::Array linesize = Napi::Array::New(env);
+    if (frame->frame() == nullptr) {
+        return linesize;
+    }
     for (uint32_t i = 0; i < AV_NUM_DATA_POINTERS; i++) {
         if (frame->frame()->linesize[i] == 0) {
             break;
@@ -71,7 +74,9 @@ Packet::~Packet() {
 }
 
 Napi::Function Frame::Init(Napi::Env env) {
-    return DefineClass(env, "Frame", {});
+    return DefineClass(env, "Frame", {
+        InstanceMethod<&Frame::Release>("release"),
+    });
 }
 
 Napi::Object Frame::Create(Napi::Env env, AVFrame* frame) {
@@ -118,8 +123,21 @@ Frame::~Frame() {
     av_frame_free(&frame_);
 }
 
+Napi::Value Frame::Release(const Napi::CallbackInfo& info) {
+    Napi::Env env = info.Env();
+    if (frame_ != nullptr) {
+        Napi::MemoryManagement::AdjustExternalMemory(env, -externalMemory_);
+        externalMemory_ = 0;
+        av_frame_free(&frame_);
+    }
+    return env.Undefined();
+}
+
 Napi::Array Frame::DataBuffers(Napi::Env env) const {
     Napi::Array array = Napi::Array::New(env);
+    if (frame_ == nullptr) {
+        return array;
+    }
 
     size_t sizes[4] = {};
     ptrdiff_t linesizes[4] = {};

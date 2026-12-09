@@ -36,6 +36,7 @@ export interface Frame {
     color_primaries: string;
     color_trc: string;
     colorspace: string;
+    release(): void;
 }
 
 export interface Demuxer {
@@ -53,6 +54,7 @@ export interface DecodedFrames {
 export interface Decoder {
     decode(packet: Packet | Packet[]): Promise<DecodedFrames>;
     flush(): Promise<DecodedFrames>;
+    close(): void;
 }
 
 export type DecoderOptions = {

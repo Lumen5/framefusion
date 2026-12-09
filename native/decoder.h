@@ -13,12 +13,17 @@ public:
     ~Decoder() override;
 
     AVCodecContext* context() const { return context_; }
+    void WorkStarted() { pendingWork_++; }
+    void WorkFinished() { pendingWork_--; }
 
 private:
     Napi::Value Decode(const Napi::CallbackInfo& info);
     Napi::Value Flush(const Napi::CallbackInfo& info);
+    Napi::Value Close(const Napi::CallbackInfo& info);
+    void RequireOpen(Napi::Env env) const;
 
     AVCodecContext* context_ = nullptr;
+    int pendingWork_ = 0;
 };
 
 }  // namespace framefusion
