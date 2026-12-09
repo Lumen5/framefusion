@@ -11,6 +11,7 @@ extern "C" {
 #include <libavfilter/buffersink.h>
 #include <libavfilter/buffersrc.h>
 #include <libavformat/avformat.h>
+#include <libavutil/hwcontext.h>
 #include <libavutil/opt.h>
 #include <libavutil/pixdesc.h>
 }
@@ -23,6 +24,11 @@ struct AddonData {
     Napi::FunctionReference demuxer;
     Napi::FunctionReference decoder;
     Napi::FunctionReference filterer;
+    AVBufferRef* cudaDevice = nullptr;
+
+    ~AddonData() {
+        av_buffer_unref(&cudaDevice);
+    }
 };
 
 inline AddonData* GetAddonData(Napi::Env env) {
