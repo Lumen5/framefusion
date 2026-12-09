@@ -29,7 +29,9 @@ const NVIDIA_DECODERS: Record<string, string> = {
     vc1: 'vc1_cuvid',
 };
 
-const NVIDIA_DECODER_ORIGINAL_PIXEL_FORMATS = ['nv12'];
+const ORIGINAL_PIXEL_FORMAT_CONVERSIONS: Record<string, string> = {
+    p010le: 'yuv420p10le',
+};
 
 const NVIDIA_DECODER_PIXEL_FORMATS: Record<string, string> = {
     yuv420p: 'nv12',
@@ -122,8 +124,7 @@ const createFilter = async({
         return null;
     }
 
-    const filterPixelFormat = outputPixelFormat === decoderPixelFormat ? decoderPixelFormat : stream.codecpar.format;
-    let filterSpec = [`[in0:v]format=${filterPixelFormat}`];
+    let filterSpec = [`[in0:v]format=${stream.codecpar.format}`];
 
     if (interpolateFps) {
         if (interpolateMode === 'high-quality') {
@@ -282,26 +283,29 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
         if (this.#streamIndex === -1) {
             throw new Error(`File has no ${STREAM_TYPE_VIDEO} stream!`);
         }
-        let pixelFormat = 'rgba';
-        const origianlPixelFormat = this.#demuxer.streams[this.#streamIndex].codecpar.format;
-        const codecName = this.#demuxer.streams[this.#streamIndex].codecpar.name;
+        const stream = this.#demuxer.streams[this.#streamIndex];
         if (useNvidiaDecoderIfAvailable) {
             this.#nvidiaDecoderName = await openNvidiaDecoder(this.#demuxer, this.#streamIndex);
         }
         const decoderPixelFormat = this.#nvidiaDecoderName
-            ? NVIDIA_DECODER_PIXEL_FORMATS[origianlPixelFormat]
-            : origianlPixelFormat;
-        // vp8 and vp9 this.#demuxer.streams[this.#streamIndex].codecpar.format is 'yuv420p', but the decoder outputs yuva420p
-        if (outputPixelFormat === 'original' && codecName !== 'vp8' && codecName !== 'vp9') {
-            pixelFormat = NVIDIA_DECODER_ORIGINAL_PIXEL_FORMATS.includes(decoderPixelFormat)
-                ? decoderPixelFormat
-                : origianlPixelFormat;
+            ? NVIDIA_DECODER_PIXEL_FORMATS[stream.codecpar.format]
+            : stream.codecpar.format;
+        if (outputPixelFormat === 'original' && !ORIGINAL_PIXEL_FORMAT_CONVERSIONS[decoderPixelFormat]) {
+            return;
         }
         this.#filterer = await createFilter({
-            stream: this.#demuxer.streams[this.#streamIndex],
+            stream,
             decoderPixelFormat,
-            outputPixelFormat: pixelFormat,
+            outputPixelFormat: ORIGINAL_PIXEL_FORMAT_CONVERSIONS[decoderPixelFormat] ?? 'rgba',
         });
+    }
+
+    async #filterFrames(frames: Frame[]): Promise<Frame[]> {
+        if (!this.#filterer) {
+            return [...frames];
+        }
+        const filteredResult = await this.#filterer.filter([{ name: 'in0:v', frames }]);
+        return filteredResult.flatMap(r => r.frames);
     }
 
     async #createDecoder() {
@@ -478,8 +482,7 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
             // packet contains frames
             if (this.#frames.length !== 0) {
                 // filter the frames
-                const filteredResult = await this.#filterer.filter([{ name: 'in0:v', frames: this.#frames }]);
-                filteredFrames = filteredResult.flatMap(r => r.frames);
+                filteredFrames = await this.#filterFrames(this.#frames);
                 VERBOSE && console.log('filteredFrames', filteredFrames.length, 'filteredFrames.pts:', JSON.stringify(filteredFrames.map(f => f.pts)), '-> target.pts:', targetPTS);
 
                 // get the closest frame to our target presentation timestamp (PTS)
