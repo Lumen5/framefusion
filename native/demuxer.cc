@@ -204,6 +204,8 @@ Napi::Array Demuxer::Streams(Napi::Env env) const {
         codecpar.Set("format", CodecParFormat(env, params));
         codecpar.Set("width", Napi::Number::New(env, params->width));
         codecpar.Set("height", Napi::Number::New(env, params->height));
+        codecpar.Set("color_range", NameOrUnknown(av_color_range_name(params->color_range)));
+        codecpar.Set("color_space", NameOrUnknown(av_color_space_name(params->color_space)));
 
         Napi::Object result = Napi::Object::New(env);
         result.Set("time_base", RationalToArray(env, stream->time_base));

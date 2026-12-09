@@ -31,6 +31,8 @@ inline AddonData* GetAddonData(Napi::Env env) {
 
 std::string AvErrorMessage(const std::string& prefix, int errnum);
 
+const char* NameOrUnknown(const char* name);
+
 Napi::Value TimestampOrNull(Napi::Env env, int64_t timestamp);
 
 Napi::Array RationalToArray(Napi::Env env, AVRational rational);

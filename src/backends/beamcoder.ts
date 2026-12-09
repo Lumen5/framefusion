@@ -148,6 +148,10 @@ const createFilter = async({
                 pixelFormat: decoderPixelFormat,
                 timeBase: stream.time_base,
                 pixelAspect: stream.sample_aspect_ratio,
+                ...(decoderPixelFormat !== stream.codecpar.format && {
+                    colorSpace: stream.codecpar.color_space,
+                    colorRange: stream.codecpar.color_range,
+                }),
             },
         ],
         outputParams: [

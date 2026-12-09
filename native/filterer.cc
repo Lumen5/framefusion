@@ -249,9 +249,25 @@ SourceParams ParseSource(Napi::Object params) {
     AVRational pixelAspect = RationalFromValue(params.Get("pixelAspect"), "Filterer inputParams pixelAspect");
 
     char args[512];
-    snprintf(args, sizeof(args), "video_size=%dx%d:pix_fmt=%d:time_base=%d/%d:pixel_aspect=%d/%d",
-             width, height, av_get_pix_fmt(pixelFormat.c_str()),
-             timeBase.num, timeBase.den, pixelAspect.num, pixelAspect.den);
+    int length = snprintf(args, sizeof(args), "video_size=%dx%d:pix_fmt=%d:time_base=%d/%d:pixel_aspect=%d/%d",
+                          width, height, av_get_pix_fmt(pixelFormat.c_str()),
+                          timeBase.num, timeBase.den, pixelAspect.num, pixelAspect.den);
+    Napi::Value colorSpace = params.Get("colorSpace");
+    if (colorSpace.IsString()) {
+        int space = av_color_space_from_name(colorSpace.As<Napi::String>().Utf8Value().c_str());
+        if (space < 0) {
+            throw Napi::Error::New(params.Env(), "Filterer inputParams colorSpace is not known.");
+        }
+        length += snprintf(args + length, sizeof(args) - length, ":colorspace=%d", space);
+    }
+    Napi::Value colorRange = params.Get("colorRange");
+    if (colorRange.IsString()) {
+        int range = av_color_range_from_name(colorRange.As<Napi::String>().Utf8Value().c_str());
+        if (range < 0) {
+            throw Napi::Error::New(params.Env(), "Filterer inputParams colorRange is not known.");
+        }
+        snprintf(args + length, sizeof(args) - length, ":range=%d", range);
+    }
     return SourceParams{name, args};
 }
 

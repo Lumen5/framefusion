@@ -4,10 +4,6 @@ namespace framefusion {
 
 namespace {
 
-const char* NameOrUnknown(const char* name) {
-    return name != nullptr ? name : "unknown";
-}
-
 void ReleaseBufferRef(Napi::Env, uint8_t*, AVBufferRef* ref) {
     av_buffer_unref(&ref);
 }
