@@ -48,7 +48,7 @@ const openNvidiaDecoder = async(demuxer: Demuxer, streamIndex: number): Promise<
     try {
         const probe = native.decoder({ demuxer, stream_index: streamIndex, name: decoderName });
         await probe.flush();
-        probe.close();
+        await probe.close();
         return decoderName;
     }
     catch (e) {
@@ -211,6 +211,8 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
 
     #retiredFrames: Frame[] = [];
 
+    #closingDecoders: Promise<void>[] = [];
+
     /**
      * This contains the last packet we read from the demuxer. We use it as a starting point for each new query. We do
      * this ensure we don't skip any frames.
@@ -304,6 +306,13 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
         });
     }
 
+    #closeDecoder(decoder: Decoder) {
+        const closing = decoder.close().finally(() => {
+            this.#closingDecoders = this.#closingDecoders.filter(c => c !== closing);
+        });
+        this.#closingDecoders.push(closing);
+    }
+
     #retireFrames(frames: Frame[]) {
         this.#retiredFrames.push(...frames);
     }
@@ -336,7 +345,7 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
         if (this.#decoder) {
             const { frames } = await this.#decoder.flush();
             this.#retireFrames(frames);
-            this.#decoder.close();
+            this.#closeDecoder(this.#decoder);
             this.#decoder = null;
         }
         this.#decoder = createDecoder({
@@ -597,7 +606,7 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
                 VERBOSE && console.log('getting the last frames from the decoder');
                 // flush the decoder -- this will return the last frames and destroy the decoder
                 decodedFrames = await this.#decoder.flush();
-                this.#decoder.close();
+                this.#closeDecoder(this.#decoder);
                 this.#decoder = null;
             }
             else {
@@ -654,9 +663,10 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
         if (this.#decoder) {
             const { frames } = await this.#decoder.flush();
             this.#retireFrames(frames);
-            this.#decoder.close();
+            this.#closeDecoder(this.#decoder);
             this.#decoder = null;
         }
+        await Promise.all(this.#closingDecoders);
         this.#demuxer.forceClose();
         this.#filterer = null;
         this.#retireFrames(this.#frames);

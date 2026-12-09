@@ -264,6 +264,25 @@ Decoder::~Decoder() {
     avcodec_free_context(&context_);
 }
 
+class CloseWorker : public PromiseWorker {
+public:
+    CloseWorker(Napi::Env env, AVCodecContext* context, Napi::Object decoder)
+        : PromiseWorker(env), context_(context), decoderRef_(Napi::Persistent(decoder)) {}
+
+protected:
+    void Execute() override {
+        avcodec_free_context(&context_);
+    }
+
+    Napi::Value Result() override {
+        return Env().Undefined();
+    }
+
+private:
+    AVCodecContext* context_;
+    Napi::ObjectReference decoderRef_;
+};
+
 void Decoder::RequireOpen(Napi::Env env) const {
     if (context_ == nullptr) {
         throw Napi::Error::New(env, "Decoder is closed.");
@@ -275,8 +294,14 @@ Napi::Value Decoder::Close(const Napi::CallbackInfo& info) {
     if (pendingWork_ > 0) {
         throw Napi::Error::New(env, "Decoder cannot be closed while it is decoding.");
     }
-    avcodec_free_context(&context_);
-    return env.Undefined();
+    if (context_ == nullptr) {
+        Napi::Promise::Deferred closed = Napi::Promise::Deferred::New(env);
+        closed.Resolve(env.Undefined());
+        return closed.Promise();
+    }
+    AVCodecContext* context = context_;
+    context_ = nullptr;
+    return (new CloseWorker(env, context, Value()))->Start();
 }
 
 Napi::Value Decoder::Decode(const Napi::CallbackInfo& info) {

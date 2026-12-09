@@ -665,7 +665,7 @@ describe('FrameFusion', () => {
         await decoder.flush();
 
         // Act
-        decoder.close();
+        await decoder.close();
 
         // Assert
         expect(() => decoder.flush()).toThrow('Decoder is closed.');
