@@ -40,7 +40,6 @@ CONFIGURE_FLAGS=(
     --enable-pic
     --disable-debug
     --disable-stripping
-    --disable-asm
     --extra-cflags="-fPIC -DPIC"
     --extra-cxxflags="-fPIC -DPIC"
     --disable-autodetect
