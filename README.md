@@ -13,7 +13,7 @@ If no prebuild matches, or with `npm_config_build_from_source=@lumen5/framefusio
 
 Supported platforms: Linux x64, Linux arm64, macOS arm64 (macOS 15 or later).
 
-Build requirements for compiling from source: Python 3, a C++ toolchain, `curl`, `pkg-config` and a static `libvpx`.
+Build requirements for compiling from source: Python 3, a C++ toolchain, `curl`, `pkg-config`, a static `libvpx` and, on Linux x64, `nasm`.
 
 ## Mac
 
@@ -25,7 +25,7 @@ yarn install
 ## Linux
 
 ```
-sudo apt-get install -y build-essential python3 curl pkg-config libvpx-dev
+sudo apt-get install -y build-essential python3 curl pkg-config libvpx-dev nasm
 yarn install
 ```
 
