@@ -13,6 +13,7 @@ fi
 mkdir -p "$1"
 OUTPUT_DIR="$(cd "$1" && pwd)"
 WORK_DIR="$(mktemp -d)"
+PATCHES_DIR="$(cd "$(dirname "$0")" && pwd)/patches"
 trap 'rm -rf "${WORK_DIR}"' EXIT
 
 if command -v nproc > /dev/null; then
@@ -24,6 +25,11 @@ fi
 echo "Downloading FFmpeg ${FFMPEG_VERSION}..."
 mkdir -p "${WORK_DIR}/ffmpeg"
 curl -fsSL "https://github.com/FFmpeg/FFmpeg/archive/refs/tags/${FFMPEG_VERSION}.tar.gz" | tar -xz -C "${WORK_DIR}/ffmpeg" --strip-components=1
+
+for PATCH in "${PATCHES_DIR}"/*.patch; do
+    echo "Applying $(basename "${PATCH}")..."
+    patch -p1 -d "${WORK_DIR}/ffmpeg" < "${PATCH}"
+done
 
 CONFIGURE_FLAGS=(
     --prefix="${OUTPUT_DIR}"
