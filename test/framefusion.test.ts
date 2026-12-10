@@ -3,7 +3,8 @@ import {
     it,
     expect,
     afterAll,
-    beforeAll
+    beforeAll,
+    vi
 } from 'vitest';
 import { toMatchImageSnapshot } from 'jest-image-snapshot';
 import { createCanvas, createImageData } from 'canvas';
@@ -688,6 +689,29 @@ describe('FrameFusion', () => {
 
         // Cleanup
         demuxer.forceClose();
+    });
+
+    it('probes the NVIDIA decoder for a codec at most once per process', async() => {
+        // Arrange
+        const decoder = vi.spyOn(native, 'decoder');
+        const create = () => BeamcoderExtractor.create({
+            inputFileOrUrl: './test/samples/bbb-smaller.mp4',
+            useNvidiaDecoderIfAvailable: true,
+            outputPixelFormat: 'original',
+        });
+
+        // Act
+        const first = await create();
+        const second = await create();
+
+        // Assert
+        const probes = decoder.mock.calls.filter(([options]) => options.name === 'h264_cuvid');
+        expect(probes.length).toBeLessThanOrEqual(1);
+
+        // Cleanup
+        decoder.mockRestore();
+        await first.dispose();
+        await second.dispose();
     });
 
     it('decodes frames as usual when no frame upload layer listens on frameUploadSocket', async() => {

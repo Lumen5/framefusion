@@ -40,12 +40,24 @@ const NVIDIA_DECODER_PIXEL_FORMATS: Record<string, string> = {
     yuv420p10le: 'p010le',
 };
 
-const openNvidiaDecoder = async(demuxer: Demuxer, streamIndex: number): Promise<string | null> => {
+const nvidiaDecoderProbes = new Map<string, Promise<string | null>>();
+
+const openNvidiaDecoder = (demuxer: Demuxer, streamIndex: number): Promise<string | null> => {
     const { name, format } = demuxer.streams[streamIndex].codecpar;
     const decoderName = NVIDIA_DECODERS[name];
     if (!decoderName || !NVIDIA_DECODER_PIXEL_FORMATS[format]) {
-        return null;
+        return Promise.resolve(null);
     }
+    const key = `${decoderName}:${format}`;
+    let probe = nvidiaDecoderProbes.get(key);
+    if (!probe) {
+        probe = probeNvidiaDecoder(demuxer, streamIndex, decoderName);
+        nvidiaDecoderProbes.set(key, probe);
+    }
+    return probe;
+};
+
+const probeNvidiaDecoder = async(demuxer: Demuxer, streamIndex: number, decoderName: string): Promise<string | null> => {
     try {
         const probe = native.decoder({ demuxer, stream_index: streamIndex, name: decoderName });
         await probe.flush();
