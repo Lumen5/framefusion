@@ -112,6 +112,7 @@ interface NativeBinding {
     demuxer(url: string): Promise<Demuxer>;
     decoder(options: DecoderOptions): Decoder;
     filterer(options: FiltererOptions): Promise<Filterer>;
+    prepareCudaDevice(): Promise<boolean>;
     frameRing?(options: FrameRingOptions): FrameRing;
 }
 

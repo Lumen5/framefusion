@@ -25,6 +25,32 @@ bool UsesCudaDevice(const AVCodec* codec) {
     }
 }
 
+class PrepareCudaDeviceWorker : public PromiseWorker {
+public:
+    using PromiseWorker::PromiseWorker;
+
+    ~PrepareCudaDeviceWorker() override {
+        av_buffer_unref(&device_);
+    }
+
+protected:
+    void Execute() override {
+        av_hwdevice_ctx_create(&device_, AV_HWDEVICE_TYPE_CUDA, nullptr, nullptr, 0);
+    }
+
+    Napi::Value Result() override {
+        AddonData* data = GetAddonData(Env());
+        if (data->cudaDevice == nullptr) {
+            data->cudaDevice = device_;
+            device_ = nullptr;
+        }
+        return Napi::Boolean::New(Env(), data->cudaDevice != nullptr);
+    }
+
+private:
+    AVBufferRef* device_ = nullptr;
+};
+
 AVBufferRef* SharedCudaDevice(Napi::Env env) {
     AddonData* data = GetAddonData(env);
     if (data->cudaDevice == nullptr) {
@@ -180,6 +206,16 @@ Napi::Function Decoder::Init(Napi::Env env) {
         InstanceMethod<&Decoder::Flush>("flush"),
         InstanceMethod<&Decoder::Close>("close"),
     });
+}
+
+Napi::Value PrepareCudaDevice(const Napi::CallbackInfo& info) {
+    Napi::Env env = info.Env();
+    if (GetAddonData(env)->cudaDevice != nullptr) {
+        Napi::Promise::Deferred ready = Napi::Promise::Deferred::New(env);
+        ready.Resolve(Napi::Boolean::New(env, true));
+        return ready.Promise();
+    }
+    return (new PrepareCudaDeviceWorker(env))->Start();
 }
 
 Napi::Value Decoder::Create(const Napi::CallbackInfo& info) {

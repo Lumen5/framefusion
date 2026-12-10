@@ -691,6 +691,19 @@ describe('FrameFusion', () => {
         demuxer.forceClose();
     });
 
+    it('prepares NVIDIA decoding in the background and tells whether it is available', async() => {
+        // Arrange
+        const prepare = BeamcoderExtractor.prepareNvidiaDecoding;
+
+        // Act
+        const preparing = prepare();
+        const available = await preparing;
+
+        // Assert
+        expect(preparing).toBeInstanceOf(Promise);
+        expect(typeof available).toBe('boolean');
+    });
+
     it('probes the NVIDIA decoder for a codec at most once per process', async() => {
         // Arrange
         const decoder = vi.spyOn(native, 'decoder');

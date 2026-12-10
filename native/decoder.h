@@ -4,6 +4,8 @@
 
 namespace framefusion {
 
+Napi::Value PrepareCudaDevice(const Napi::CallbackInfo& info);
+
 class Decoder : public Napi::ObjectWrap<Decoder> {
 public:
     static Napi::Function Init(Napi::Env env);

@@ -59,6 +59,7 @@ const openNvidiaDecoder = (demuxer: Demuxer, streamIndex: number): Promise<strin
 
 const probeNvidiaDecoder = async(demuxer: Demuxer, streamIndex: number, decoderName: string): Promise<string | null> => {
     try {
+        await native.prepareCudaDevice();
         const probe = native.decoder({ demuxer, stream_index: streamIndex, name: decoderName });
         await probe.flush();
         await probe.close();
@@ -274,6 +275,14 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
      * Encoder/Decoder construction is async, so it can't be put in a regular constructor.
      * Use and await this method to generate an extractor.
      */
+    /**
+     * Creates the CUDA device NVIDIA decoders share on a background thread, which takes seconds when many processes
+     * share the GPU. Call it early to keep that out of the first frame.
+     */
+    static prepareNvidiaDecoding(): Promise<boolean> {
+        return native.prepareCudaDevice();
+    }
+
     static async create(args: ExtractorArgs): Promise<BeamcoderExtractor> {
         const extractor = new BeamcoderExtractor();
         await extractor.init(args);
