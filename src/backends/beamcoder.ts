@@ -433,7 +433,6 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
     async getFrameAtTime(targetTime: number): Promise<Frame> {
         VERBOSE && console.log(`getFrameAtTime time(s)=${targetTime}`);
         const targetPts = Math.round(this._timeToPTS(targetTime));
-        this.#releaseRetiredFrames();
         return this._getFrameAtPts(targetPts);
     }
 
@@ -444,7 +443,6 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
     async getImageDataAtTime(targetTime: number, rgbaBufferTarget?: Uint8ClampedArray): Promise<ImageData> {
         const targetPts = Math.round(this._timeToPTS(targetTime));
         VERBOSE && console.log('targetTime', targetTime, '-> targetPts', targetPts);
-        this.#releaseRetiredFrames();
         const frame = await this._getFrameAtPts(targetPts);
         if (!frame) {
             VERBOSE && console.log('no frame found');
@@ -491,6 +489,7 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
      */
     async _getFrameAtPts(targetPTS: number, SeekPTSOffset = 0): Promise<Frame> {
         VERBOSE && console.log('_getFrameAtPts', targetPTS, 'seekPTSOffset', SeekPTSOffset, 'duration', this.duration);
+        this.#releaseRetiredFrames();
         this.#packetReadCount = 0;
 
         // seek and create a decoder when retrieving a frame for the first time or when seeking backwards

@@ -628,6 +628,22 @@ describe('FrameFusion', () => {
         await extractor.dispose();
     });
 
+    it('releases frames that left the cache on every frame request, not only on image data requests', async() => {
+        // Arrange
+        const extractor = await BeamcoderExtractor.create({ inputFileOrUrl: TEST_VIDEO, outputPixelFormat: 'original' });
+        const { frame } = await extractor.getImageDataAtTime(0) as unknown as { frame: Frame; };
+        await extractor._getFrameAtPts(Math.round(extractor._timeToPTS(5)));
+
+        // Act
+        await extractor._getFrameAtPts(Math.round(extractor._timeToPTS(5.1)));
+
+        // Assert
+        expect(frame.data).toEqual([]);
+
+        // Cleanup
+        await extractor.dispose();
+    });
+
     it('keeps a returned frame while it is still cached', async() => {
         // Arrange
         const extractor = await BeamcoderExtractor.create({ inputFileOrUrl: TEST_VIDEO, outputPixelFormat: 'original' });
