@@ -135,7 +135,7 @@ Napi::Value Frame::Release(const Napi::CallbackInfo& info) {
 
 Napi::Array Frame::DataBuffers(Napi::Env env) const {
     Napi::Array array = Napi::Array::New(env);
-    if (frame_ == nullptr) {
+    if (frame_ == nullptr || frame_->hw_frames_ctx != nullptr) {
         return array;
     }
 

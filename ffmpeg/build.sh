@@ -83,4 +83,8 @@ echo "Building FFmpeg..."
 make -j"${NPROC}"
 make install
 
+if [ "$(uname -s)" = Linux ]; then
+    cp -R "${WORK_DIR}/nv-codec-headers-install/include/ffnvcodec" "${OUTPUT_DIR}/include/"
+fi
+
 echo "FFmpeg static libraries installed in ${OUTPUT_DIR}."

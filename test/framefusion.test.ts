@@ -674,6 +674,36 @@ describe('FrameFusion', () => {
         demuxer.forceClose();
     });
 
+    it('decodes frames as usual when no frame upload layer listens on frameUploadSocket', async() => {
+        // Arrange
+        const extractor = await BeamcoderExtractor.create({
+            inputFileOrUrl: './test/samples/bbb-smaller.mp4',
+            useNvidiaDecoderIfAvailable: true,
+            outputPixelFormat: 'original',
+            frameUploadSocket: '/nonexistent/frame-upload.sock',
+        });
+        const reference = await BeamcoderExtractor.create({
+            inputFileOrUrl: './test/samples/bbb-smaller.mp4',
+            useNvidiaDecoderIfAvailable: true,
+            outputPixelFormat: 'original',
+        });
+
+        // Act
+        const uploadError = await extractor.uploadFrameAtTime(1).catch(e => e);
+        const frame = (await extractor.getImageDataAtTime(1)).frame;
+        const referenceFrame = (await reference.getImageDataAtTime(1)).frame;
+
+        // Assert
+        expect(extractor.uploadsFrames).toBe(false);
+        expect(uploadError).toBeInstanceOf(Error);
+        expect(frame.format).toBe(referenceFrame.format);
+        frame.data.forEach((plane, i) => expect(plane.equals(referenceFrame.data[i])).toBe(true));
+
+        // Cleanup
+        await extractor.dispose();
+        await reference.dispose();
+    });
+
     // we want to skip this test in CI because it's slow
     // PERFORMANCE TEST - 158.568ms or 5.2856ms per frame
     it.skip('playback HD video', async() => {

@@ -240,7 +240,9 @@ Napi::Value Decoder::Create(const Napi::CallbackInfo& info) {
         AVBufferRef* device = SharedCudaDevice(env);
         if (device != nullptr) {
             decoder->hw_device_ctx = av_buffer_ref(device);
-            decoder->get_format = FirstSoftwarePixelFormat;
+            if (!options.Get("hardware_frames").ToBoolean()) {
+                decoder->get_format = FirstSoftwarePixelFormat;
+            }
         }
     }
 

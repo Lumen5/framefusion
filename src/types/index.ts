@@ -16,3 +16,17 @@ export type Frame = {
     colorspace?: string;
     color_range?: string;
 };
+
+export type FrameColor = {
+    primaries?: string;
+    transfer?: string;
+    matrix?: string;
+    range?: string;
+};
+
+export type FrameUpload = {
+    width: number;
+    height: number;
+    code: number;
+    color: FrameColor;
+};

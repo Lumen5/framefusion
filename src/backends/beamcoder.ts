@@ -4,10 +4,11 @@ import type {
     Decoder,
     Filterer,
     Frame,
+    FrameRing,
     Stream
 } from '../native';
 import native from '../native';
-import type { ImageData } from '../types';
+import type { FrameUpload, ImageData } from '../types';
 import { BaseExtractor } from '../BaseExtractor';
 import type { Extractor, ExtractorArgs, InterpolateMode } from '../../framefusion';
 import { DownloadVideoURL } from '../DownloadVideoURL';
@@ -62,11 +63,13 @@ const createDecoder = ({
     streamIndex,
     threadCount,
     nvidiaDecoderName,
+    hardwareFrames,
 }: {
     demuxer: Demuxer;
     streamIndex: number;
     threadCount: number;
     nvidiaDecoderName: string | null;
+    hardwareFrames: boolean;
 }): Decoder => {
     const commonParams = {
         width: demuxer.streams[streamIndex].codecpar.width,
@@ -81,6 +84,7 @@ const createDecoder = ({
             demuxer: demuxer,
             stream_index: streamIndex,
             name: nvidiaDecoderName,
+            hardware_frames: hardwareFrames,
         });
     }
 
@@ -194,6 +198,8 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
      */
     #filterer: Filterer = null;
 
+    #frameRing: FrameRing | null = null;
+
     /**
      * This is where we store filtered frames from each previously processed packet.
      * We keep these in chronological order. We hang on to them for two reasons:
@@ -267,6 +273,7 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
         threadCount = 8,
         outputPixelFormat = 'rgba',
         useNvidiaDecoderIfAvailable = false,
+        frameUploadSocket,
     }: ExtractorArgs): Promise<void> {
         this.#threadCount = threadCount;
         VERBOSE && console.log('inputFileOrUrl before pre-processing: ', inputFileOrUrl);
@@ -296,6 +303,15 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
         const decoderPixelFormat = this.#nvidiaDecoderName
             ? NVIDIA_DECODER_PIXEL_FORMATS[stream.codecpar.format]
             : stream.codecpar.format;
+        if (frameUploadSocket && this.#nvidiaDecoderName && decoderPixelFormat === 'nv12' && native.frameRing) {
+            try {
+                this.#frameRing = native.frameRing({ socket: frameUploadSocket, width: this.width, height: this.height });
+                return;
+            }
+            catch (e) {
+                console.warn(`Frames are not uploaded to the GPU: ${e.message}`);
+            }
+        }
         if (outputPixelFormat === 'original' && !ORIGINAL_PIXEL_FORMAT_CONVERSIONS[decoderPixelFormat]) {
             return;
         }
@@ -339,6 +355,32 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
         return filteredResult.flatMap(r => r.frames);
     }
 
+    get uploadsFrames(): boolean {
+        return this.#frameRing !== null;
+    }
+
+    async uploadFrameAtTime(targetTime: number): Promise<FrameUpload | null> {
+        if (!this.#frameRing) {
+            throw new Error('Frames are uploaded only when the extractor was created with frameUploadSocket and decodes with NVDEC');
+        }
+        const frame = await this._getFrameAtPts(Math.round(this._timeToPTS(targetTime)));
+        if (!frame) {
+            return null;
+        }
+        const code = await this.#frameRing.upload(frame);
+        return {
+            width: frame.width,
+            height: frame.height,
+            code,
+            color: {
+                primaries: frame.color_primaries,
+                transfer: frame.color_trc,
+                matrix: frame.colorspace,
+                range: frame.color_range,
+            },
+        };
+    }
+
     async #createDecoder() {
         // It's possible that we need to create decoder multiple times during the lifecycle of this extractor so we
         // need to make sure we destroy the old one first if it exists
@@ -353,6 +395,7 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
             streamIndex: this.#streamIndex,
             threadCount: this.#threadCount,
             nvidiaDecoderName: this.#nvidiaDecoderName,
+            hardwareFrames: this.#frameRing !== null,
         });
     }
 
@@ -666,6 +709,8 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
             this.#closeDecoder(this.#decoder);
             this.#decoder = null;
         }
+        this.#frameRing?.close();
+        this.#frameRing = null;
         await Promise.all(this.#closingDecoders);
         this.#demuxer.forceClose();
         this.#filterer = null;

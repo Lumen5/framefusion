@@ -62,6 +62,7 @@ export type DecoderOptions = {
     height?: number;
     pix_fmt?: string | null;
     thread_count?: number;
+    hardware_frames?: boolean;
 } & ({ name: string; } | { demuxer: Demuxer; stream_index: number; name?: string; });
 
 export interface FilterInputParams {
@@ -96,10 +97,22 @@ export interface Filterer {
     filter(inputs: NamedFrames[]): Promise<NamedFrames[]>;
 }
 
+export interface FrameRingOptions {
+    socket: string;
+    width: number;
+    height: number;
+}
+
+export interface FrameRing {
+    upload(frame: Frame): Promise<number>;
+    close(): void;
+}
+
 interface NativeBinding {
     demuxer(url: string): Promise<Demuxer>;
     decoder(options: DecoderOptions): Decoder;
     filterer(options: FiltererOptions): Promise<Filterer>;
+    frameRing?(options: FrameRingOptions): FrameRing;
 }
 
 const native: NativeBinding = bindings('framefusion');
