@@ -727,6 +727,44 @@ describe('FrameFusion', () => {
         await second.dispose();
     });
 
+    it('keeps one decoder across backward and far seeks', async() => {
+        // Arrange
+        const extractor = await BeamcoderExtractor.create({
+            inputFileOrUrl: './test/samples/bbb-smaller.mp4',
+        });
+        const decoder = vi.spyOn(native, 'decoder');
+
+        // Act
+        await extractor.getFrameAtTime(0);
+        await extractor.getFrameAtTime(8);
+        await extractor.getFrameAtTime(2);
+        await extractor.getFrameAtTime(1);
+
+        // Assert
+        expect(decoder).toHaveBeenCalledTimes(1);
+
+        // Cleanup
+        decoder.mockRestore();
+        await extractor.dispose();
+    });
+
+    it('decodes the requested frame after resetting the decoder', async() => {
+        // Arrange
+        const extractor = await BeamcoderExtractor.create({
+            inputFileOrUrl: './test/samples/countTo60.mp4',
+        });
+        await extractor.getFrameAtTime(1.5);
+
+        // Act
+        const frame = await extractor.getFrameAtTime(0.5);
+
+        // Assert
+        expect(Math.round(extractor.ptsToTime(frame.pts) * 30)).toBe(15);
+
+        // Cleanup
+        await extractor.dispose();
+    });
+
     it('decodes frames as usual when no frame upload layer listens on frameUploadSocket', async() => {
         // Arrange
         const extractor = await BeamcoderExtractor.create({

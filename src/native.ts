@@ -54,6 +54,7 @@ export interface DecodedFrames {
 export interface Decoder {
     decode(packet: Packet | Packet[]): Promise<DecodedFrames>;
     flush(): Promise<DecodedFrames>;
+    reset(): Promise<void>;
     close(): Promise<void>;
 }
 

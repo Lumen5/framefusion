@@ -204,6 +204,7 @@ Napi::Function Decoder::Init(Napi::Env env) {
     return DefineClass(env, "Decoder", {
         InstanceMethod<&Decoder::Decode>("decode"),
         InstanceMethod<&Decoder::Flush>("flush"),
+        InstanceMethod<&Decoder::Reset>("reset"),
         InstanceMethod<&Decoder::Close>("close"),
     });
 }
@@ -321,6 +322,32 @@ private:
     Napi::ObjectReference decoderRef_;
 };
 
+class ResetWorker : public PromiseWorker {
+public:
+    ResetWorker(Napi::Env env, Decoder* decoder)
+        : PromiseWorker(env), decoder_(decoder), context_(decoder->context()), decoderRef_(Napi::Persistent(decoder->Value())) {
+        decoder_->WorkStarted();
+    }
+
+    ~ResetWorker() override {
+        decoder_->WorkFinished();
+    }
+
+protected:
+    void Execute() override {
+        avcodec_flush_buffers(context_);
+    }
+
+    Napi::Value Result() override {
+        return Env().Undefined();
+    }
+
+private:
+    Decoder* decoder_;
+    AVCodecContext* context_;
+    Napi::ObjectReference decoderRef_;
+};
+
 void Decoder::RequireOpen(Napi::Env env) const {
     if (context_ == nullptr) {
         throw Napi::Error::New(env, "Decoder is closed.");
@@ -367,6 +394,12 @@ Napi::Value Decoder::Decode(const Napi::CallbackInfo& info) {
         }
     }
     return worker.release()->Start();
+}
+
+Napi::Value Decoder::Reset(const Napi::CallbackInfo& info) {
+    Napi::Env env = info.Env();
+    RequireOpen(env);
+    return (new ResetWorker(env, this))->Start();
 }
 
 Napi::Value Decoder::Flush(const Napi::CallbackInfo& info) {

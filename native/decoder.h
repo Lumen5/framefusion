@@ -21,6 +21,7 @@ public:
 private:
     Napi::Value Decode(const Napi::CallbackInfo& info);
     Napi::Value Flush(const Napi::CallbackInfo& info);
+    Napi::Value Reset(const Napi::CallbackInfo& info);
     Napi::Value Close(const Napi::CallbackInfo& info);
     void RequireOpen(Napi::Env env) const;
 

@@ -204,6 +204,7 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
      * The decoder reads packets and can output raw frame data
      */
     #decoder: Decoder = null;
+    #decoderDrained = false;
 
     /**
      * Packets can be filtered to change colorspace, fps and add various effects. If there are no colorspace changes or
@@ -217,7 +218,7 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
      * This is where we store filtered frames from each previously processed packet.
      * We keep these in chronological order. We hang on to them for two reasons:
      * 1. so we can return them if we get a request for the same time again
-     * 2. so we can return frames close the end of the stream. When such a frame is requested we have to flush (destroy)
+     * 2. so we can return frames close the end of the stream. When such a frame is requested we have to flush
      * the encoder to get the last few frames. This avoids having to re-create an encoder.
      */
     #filteredFramesPacket: undefined[] | Array<Array<Frame>> = [];
@@ -402,14 +403,11 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
         };
     }
 
-    async #createDecoder() {
-        // It's possible that we need to create decoder multiple times during the lifecycle of this extractor so we
-        // need to make sure we destroy the old one first if it exists
+    async #restartDecoder() {
         if (this.#decoder) {
-            const { frames } = await this.#decoder.flush();
-            this.#retireFrames(frames);
-            this.#closeDecoder(this.#decoder);
-            this.#decoder = null;
+            await this.#decoder.reset();
+            this.#decoderDrained = false;
+            return;
         }
         this.#decoder = createDecoder({
             demuxer: this.#demuxer as Demuxer,
@@ -532,7 +530,7 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
                 timestamp: targetPTS + SeekPTSOffset,
                 any: false,
             });
-            await this.#createDecoder();
+            await this.#restartDecoder();
             this.#retireFrames(this.#frames);
             this.#retireFrames(this.#filteredFramesPacket.flat() as Frame[]);
             this.#packet = null;
@@ -651,7 +649,7 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
     /**
      * Get the next packet from the video stream and decode it into frames. Each frame has a presentation time stamp
      * (PTS). If we've reached the end of the stream and no more packets are available, we'll extract the last frames
-     * from the decoder and destroy it.
+     * from the decoder.
      */
     async _getNextPacketAndDecodeFrames() {
         const packet = await this._getNextVideoStreamPacket();
@@ -659,18 +657,17 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
 
         // extract frames from the packet
         let decodedFrames = null;
-        if (packet !== null && this.#decoder) {
+        const canDecode = this.#decoder && !this.#decoderDrained;
+        if (packet !== null && canDecode) {
             decodedFrames = await this.#decoder.decode(packet as Packet);
             VERBOSE && console.log('decodedFrames', decodedFrames.frames.length, decodedFrames.frames.map(f => f.pts));
         }
         // we've reached the end of the stream
         else {
-            if (this.#decoder) {
+            if (canDecode) {
                 VERBOSE && console.log('getting the last frames from the decoder');
-                // flush the decoder -- this will return the last frames and destroy the decoder
                 decodedFrames = await this.#decoder.flush();
-                this.#closeDecoder(this.#decoder);
-                this.#decoder = null;
+                this.#decoderDrained = true;
             }
             else {
                 // we don't have a decoder, so we can't decode any more frames
@@ -724,8 +721,6 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
 
     async dispose() {
         if (this.#decoder) {
-            const { frames } = await this.#decoder.flush();
-            this.#retireFrames(frames);
             this.#closeDecoder(this.#decoder);
             this.#decoder = null;
         }
