@@ -1,0 +1,11 @@
+--- a/libavcodec/cuviddec.c
++++ b/libavcodec/cuviddec.c
+@@ -1715,8 +1715,6 @@
+         goto error;
+ 
+     av_fifo_reset2(ctx->frame_queue);
+-
+-    cuvid_destroy_decoder(avctx);
+ 
+     if (ctx->cuparser) {
+         ctx->cvdl->cuvidDestroyVideoParser(ctx->cuparser);

@@ -31,6 +31,7 @@ public:
 
     AVFrame* frame() const { return frame_; }
     Napi::Array DataBuffers(Napi::Env env) const;
+    Napi::Value Release(const Napi::CallbackInfo& info);
 
 private:
     AVFrame* frame_ = nullptr;

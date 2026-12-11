@@ -62,6 +62,9 @@
         ]
       }],
       ["OS=='linux'", {
+        "sources": [
+          "native/frameRing.cc"
+        ],
         "libraries": [
           "<(ffmpeg_dir)/lib/libavdevice.a",
           "<(ffmpeg_dir)/lib/libavfilter.a",

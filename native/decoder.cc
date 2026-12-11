@@ -25,6 +25,32 @@ bool UsesCudaDevice(const AVCodec* codec) {
     }
 }
 
+class PrepareCudaDeviceWorker : public PromiseWorker {
+public:
+    using PromiseWorker::PromiseWorker;
+
+    ~PrepareCudaDeviceWorker() override {
+        av_buffer_unref(&device_);
+    }
+
+protected:
+    void Execute() override {
+        av_hwdevice_ctx_create(&device_, AV_HWDEVICE_TYPE_CUDA, nullptr, nullptr, 0);
+    }
+
+    Napi::Value Result() override {
+        AddonData* data = GetAddonData(Env());
+        if (data->cudaDevice == nullptr) {
+            data->cudaDevice = device_;
+            device_ = nullptr;
+        }
+        return Napi::Boolean::New(Env(), data->cudaDevice != nullptr);
+    }
+
+private:
+    AVBufferRef* device_ = nullptr;
+};
+
 AVBufferRef* SharedCudaDevice(Napi::Env env) {
     AddonData* data = GetAddonData(env);
     if (data->cudaDevice == nullptr) {
@@ -45,12 +71,15 @@ enum AVPixelFormat FirstSoftwarePixelFormat(AVCodecContext*, const enum AVPixelF
 class DecodeWorker : public PromiseWorker {
 public:
     DecodeWorker(Napi::Env env, Decoder* decoder)
-        : PromiseWorker(env), context_(decoder->context()), decoderRef_(Napi::Persistent(decoder->Value())) {}
+        : PromiseWorker(env), decoder_(decoder), context_(decoder->context()), decoderRef_(Napi::Persistent(decoder->Value())) {
+        decoder_->WorkStarted();
+    }
 
     ~DecodeWorker() override {
         for (AVFrame* frame : frames_) {
             av_frame_free(&frame);
         }
+        decoder_->WorkFinished();
     }
 
     void AddPacket(Napi::Object packetObject, AVPacket* packet) {
@@ -122,6 +151,7 @@ protected:
     }
 
 private:
+    Decoder* decoder_;
     AVCodecContext* context_;
     Napi::ObjectReference decoderRef_;
     std::vector<Napi::ObjectReference> packetRefs_;
@@ -174,7 +204,19 @@ Napi::Function Decoder::Init(Napi::Env env) {
     return DefineClass(env, "Decoder", {
         InstanceMethod<&Decoder::Decode>("decode"),
         InstanceMethod<&Decoder::Flush>("flush"),
+        InstanceMethod<&Decoder::Reset>("reset"),
+        InstanceMethod<&Decoder::Close>("close"),
     });
+}
+
+Napi::Value PrepareCudaDevice(const Napi::CallbackInfo& info) {
+    Napi::Env env = info.Env();
+    if (GetAddonData(env)->cudaDevice != nullptr) {
+        Napi::Promise::Deferred ready = Napi::Promise::Deferred::New(env);
+        ready.Resolve(Napi::Boolean::New(env, true));
+        return ready.Promise();
+    }
+    return (new PrepareCudaDeviceWorker(env))->Start();
 }
 
 Napi::Value Decoder::Create(const Napi::CallbackInfo& info) {
@@ -235,7 +277,9 @@ Napi::Value Decoder::Create(const Napi::CallbackInfo& info) {
         AVBufferRef* device = SharedCudaDevice(env);
         if (device != nullptr) {
             decoder->hw_device_ctx = av_buffer_ref(device);
-            decoder->get_format = FirstSoftwarePixelFormat;
+            if (!options.Get("hardware_frames").ToBoolean()) {
+                decoder->get_format = FirstSoftwarePixelFormat;
+            }
         }
     }
 
@@ -259,8 +303,75 @@ Decoder::~Decoder() {
     avcodec_free_context(&context_);
 }
 
+class CloseWorker : public PromiseWorker {
+public:
+    CloseWorker(Napi::Env env, AVCodecContext* context, Napi::Object decoder)
+        : PromiseWorker(env), context_(context), decoderRef_(Napi::Persistent(decoder)) {}
+
+protected:
+    void Execute() override {
+        avcodec_free_context(&context_);
+    }
+
+    Napi::Value Result() override {
+        return Env().Undefined();
+    }
+
+private:
+    AVCodecContext* context_;
+    Napi::ObjectReference decoderRef_;
+};
+
+class ResetWorker : public PromiseWorker {
+public:
+    ResetWorker(Napi::Env env, Decoder* decoder)
+        : PromiseWorker(env), decoder_(decoder), context_(decoder->context()), decoderRef_(Napi::Persistent(decoder->Value())) {
+        decoder_->WorkStarted();
+    }
+
+    ~ResetWorker() override {
+        decoder_->WorkFinished();
+    }
+
+protected:
+    void Execute() override {
+        avcodec_flush_buffers(context_);
+    }
+
+    Napi::Value Result() override {
+        return Env().Undefined();
+    }
+
+private:
+    Decoder* decoder_;
+    AVCodecContext* context_;
+    Napi::ObjectReference decoderRef_;
+};
+
+void Decoder::RequireOpen(Napi::Env env) const {
+    if (context_ == nullptr) {
+        throw Napi::Error::New(env, "Decoder is closed.");
+    }
+}
+
+Napi::Value Decoder::Close(const Napi::CallbackInfo& info) {
+    Napi::Env env = info.Env();
+    if (pendingWork_ > 0) {
+        throw Napi::Error::New(env, "Decoder cannot be closed while it is decoding.");
+    }
+    if (context_ == nullptr) {
+        Napi::Promise::Deferred closed = Napi::Promise::Deferred::New(env);
+        closed.Resolve(env.Undefined());
+        return closed.Promise();
+    }
+    AVCodecContext* context = context_;
+    context_ = nullptr;
+    return (new CloseWorker(env, context, Value()))->Start();
+}
+
 Napi::Value Decoder::Decode(const Napi::CallbackInfo& info) {
     Napi::Env env = info.Env();
+    RequireOpen(env);
     if (info.Length() == 0) {
         throw Napi::Error::New(env, "Decode call requires one or more packets.");
     }
@@ -285,8 +396,15 @@ Napi::Value Decoder::Decode(const Napi::CallbackInfo& info) {
     return worker.release()->Start();
 }
 
+Napi::Value Decoder::Reset(const Napi::CallbackInfo& info) {
+    Napi::Env env = info.Env();
+    RequireOpen(env);
+    return (new ResetWorker(env, this))->Start();
+}
+
 Napi::Value Decoder::Flush(const Napi::CallbackInfo& info) {
     Napi::Env env = info.Env();
+    RequireOpen(env);
     if (info.Length() != 0) {
         throw Napi::Error::New(env, "Decode flush takes no arguments.");
     }

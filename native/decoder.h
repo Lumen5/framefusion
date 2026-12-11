@@ -4,6 +4,8 @@
 
 namespace framefusion {
 
+Napi::Value PrepareCudaDevice(const Napi::CallbackInfo& info);
+
 class Decoder : public Napi::ObjectWrap<Decoder> {
 public:
     static Napi::Function Init(Napi::Env env);
@@ -13,12 +15,18 @@ public:
     ~Decoder() override;
 
     AVCodecContext* context() const { return context_; }
+    void WorkStarted() { pendingWork_++; }
+    void WorkFinished() { pendingWork_--; }
 
 private:
     Napi::Value Decode(const Napi::CallbackInfo& info);
     Napi::Value Flush(const Napi::CallbackInfo& info);
+    Napi::Value Reset(const Napi::CallbackInfo& info);
+    Napi::Value Close(const Napi::CallbackInfo& info);
+    void RequireOpen(Napi::Env env) const;
 
     AVCodecContext* context_ = nullptr;
+    int pendingWork_ = 0;
 };
 
 }  // namespace framefusion

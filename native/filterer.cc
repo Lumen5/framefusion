@@ -351,6 +351,9 @@ Napi::Value Filterer::Filter(const Napi::CallbackInfo& info) {
             if (frame == nullptr) {
                 throw Napi::TypeError::New(env, "Filter accepts only frames.");
             }
+            if (frame->frame() == nullptr) {
+                throw Napi::Error::New(env, "Filter cannot take a released frame.");
+            }
             worker->AddFrame(source, value.As<Napi::Object>(), frame->frame());
         }
     }

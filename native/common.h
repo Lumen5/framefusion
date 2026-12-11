@@ -25,6 +25,7 @@ struct AddonData {
     Napi::FunctionReference demuxer;
     Napi::FunctionReference decoder;
     Napi::FunctionReference filterer;
+    Napi::FunctionReference frameRing;
     AVBufferRef* cudaDevice = nullptr;
 
     ~AddonData() {

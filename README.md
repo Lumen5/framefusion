@@ -92,6 +92,25 @@ With `outputPixelFormat: 'original'`, 8-bit video decoded with NVDEC comes out a
 
 Only the Linux builds include NVDEC. They load `libcuda.so.1` and `libnvcuvid.so.1` from the NVIDIA driver at runtime. When the codec or pixel format is not supported, or the decoder cannot be opened (no NVIDIA driver or GPU, or on macOS), framefusion decodes in software. A failed open also logs a warning.
 
+## Uploading NVDEC frames to WebGL
+
+On Linux, frames decoded with NVDEC can go straight into WebGL textures without leaving the GPU. This needs a Vulkan layer in the GPU process of the browser that renders with ANGLE on Vulkan: the layer listens on a Unix socket, hands each extractor a ring of GPU buffers, and copies a ring slot into a texture when the page uploads from a pixel unpack buffer with the matching row length.
+
+Pass the layer's socket as `frameUploadSocket`:
+
+```javascript
+const extractor = await BeamcoderExtractor.create({
+    inputFileOrUrl: '/path/to/video.mp4',
+    useNvidiaDecoderIfAvailable: true,
+    frameUploadSocket: '/run/frame-upload.sock',
+});
+if (extractor.uploadsFrames) {
+    const upload = await extractor.uploadFrameAtTime(1.5);
+}
+```
+
+`uploadsFrames` is true when the stream decodes with NVDEC into `nv12`. `uploadFrameAtTime` copies the frame into the next ring slot and resolves with `{ width, height, code, color }`, where `color` holds the frame's `primaries`, `transfer`, `matrix` and `range`. Upload the luma plane into an `R8` texture of `width` by `height` and the chroma plane into an `RG8` texture of half the size, each with `texSubImage2D` from a bound `PIXEL_UNPACK_BUFFER` and `UNPACK_ROW_LENGTH` set to the plane width plus `code`. The buffers must hold `(planeWidth + 1023) * planeHeight` texels. Upload every frame you get, in order: a slot is written again only after the texture copy of the frame four uploads earlier has run on the GPU.
+
 For a complete working project (with package.json, vite config, typescript config), see here: https://github.com/Lumen5/framefusion/tree/main/examples/mini-framefusion-example
 
 # Running test

@@ -4,10 +4,11 @@ import type {
     Decoder,
     Filterer,
     Frame,
+    FrameRing,
     Stream
 } from '../native';
 import native from '../native';
-import type { ImageData } from '../types';
+import type { FrameUpload, ImageData } from '../types';
 import { BaseExtractor } from '../BaseExtractor';
 import type { Extractor, ExtractorArgs, InterpolateMode } from '../../framefusion';
 import { DownloadVideoURL } from '../DownloadVideoURL';
@@ -39,14 +40,29 @@ const NVIDIA_DECODER_PIXEL_FORMATS: Record<string, string> = {
     yuv420p10le: 'p010le',
 };
 
-const openNvidiaDecoder = async(demuxer: Demuxer, streamIndex: number): Promise<string | null> => {
+const nvidiaDecoderProbes = new Map<string, Promise<string | null>>();
+
+const openNvidiaDecoder = (demuxer: Demuxer, streamIndex: number): Promise<string | null> => {
     const { name, format } = demuxer.streams[streamIndex].codecpar;
     const decoderName = NVIDIA_DECODERS[name];
     if (!decoderName || !NVIDIA_DECODER_PIXEL_FORMATS[format]) {
-        return null;
+        return Promise.resolve(null);
     }
+    const key = `${decoderName}:${format}`;
+    let probe = nvidiaDecoderProbes.get(key);
+    if (!probe) {
+        probe = probeNvidiaDecoder(demuxer, streamIndex, decoderName);
+        nvidiaDecoderProbes.set(key, probe);
+    }
+    return probe;
+};
+
+const probeNvidiaDecoder = async(demuxer: Demuxer, streamIndex: number, decoderName: string): Promise<string | null> => {
     try {
-        await native.decoder({ demuxer, stream_index: streamIndex, name: decoderName }).flush();
+        await native.prepareCudaDevice();
+        const probe = native.decoder({ demuxer, stream_index: streamIndex, name: decoderName });
+        await probe.flush();
+        await probe.close();
         return decoderName;
     }
     catch (e) {
@@ -60,11 +76,13 @@ const createDecoder = ({
     streamIndex,
     threadCount,
     nvidiaDecoderName,
+    hardwareFrames,
 }: {
     demuxer: Demuxer;
     streamIndex: number;
     threadCount: number;
     nvidiaDecoderName: string | null;
+    hardwareFrames: boolean;
 }): Decoder => {
     const commonParams = {
         width: demuxer.streams[streamIndex].codecpar.width,
@@ -79,6 +97,7 @@ const createDecoder = ({
             demuxer: demuxer,
             stream_index: streamIndex,
             name: nvidiaDecoderName,
+            hardware_frames: hardwareFrames,
         });
     }
 
@@ -185,6 +204,7 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
      * The decoder reads packets and can output raw frame data
      */
     #decoder: Decoder = null;
+    #decoderDrained = false;
 
     /**
      * Packets can be filtered to change colorspace, fps and add various effects. If there are no colorspace changes or
@@ -192,11 +212,13 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
      */
     #filterer: Filterer = null;
 
+    #frameRing: FrameRing | null = null;
+
     /**
      * This is where we store filtered frames from each previously processed packet.
      * We keep these in chronological order. We hang on to them for two reasons:
      * 1. so we can return them if we get a request for the same time again
-     * 2. so we can return frames close the end of the stream. When such a frame is requested we have to flush (destroy)
+     * 2. so we can return frames close the end of the stream. When such a frame is requested we have to flush
      * the encoder to get the last few frames. This avoids having to re-create an encoder.
      */
     #filteredFramesPacket: undefined[] | Array<Array<Frame>> = [];
@@ -206,6 +228,10 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
      * do this ensure we don't skip any frames.
      */
     #frames = [];
+
+    #retiredFrames: Frame[] = [];
+
+    #closingDecoders: Promise<void>[] = [];
 
     /**
      * This contains the last packet we read from the demuxer. We use it as a starting point for each new query. We do
@@ -256,11 +282,16 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
         return extractor;
     }
 
+    static prepareNvidiaDecoding(): Promise<boolean> {
+        return native.prepareCudaDevice();
+    }
+
     async init({
         inputFileOrUrl,
         threadCount = 8,
         outputPixelFormat = 'rgba',
         useNvidiaDecoderIfAvailable = false,
+        frameUploadSocket,
     }: ExtractorArgs): Promise<void> {
         this.#threadCount = threadCount;
         VERBOSE && console.log('inputFileOrUrl before pre-processing: ', inputFileOrUrl);
@@ -290,6 +321,15 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
         const decoderPixelFormat = this.#nvidiaDecoderName
             ? NVIDIA_DECODER_PIXEL_FORMATS[stream.codecpar.format]
             : stream.codecpar.format;
+        if (frameUploadSocket && this.#nvidiaDecoderName && decoderPixelFormat === 'nv12' && native.frameRing) {
+            try {
+                this.#frameRing = native.frameRing({ socket: frameUploadSocket, width: this.width, height: this.height });
+                return;
+            }
+            catch (e) {
+                console.warn(`Frames are not uploaded to the GPU: ${e.message}`);
+            }
+        }
         if (outputPixelFormat === 'original' && !ORIGINAL_PIXEL_FORMAT_CONVERSIONS[decoderPixelFormat]) {
             return;
         }
@@ -300,6 +340,31 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
         });
     }
 
+    #closeDecoder(decoder: Decoder) {
+        const closing = decoder.close().finally(() => {
+            this.#closingDecoders = this.#closingDecoders.filter(c => c !== closing);
+        });
+        this.#closingDecoders.push(closing);
+    }
+
+    #retireFrames(frames: Frame[]) {
+        this.#retiredFrames.push(...frames);
+    }
+
+    #releaseRetiredFrames() {
+        const inUse = new Set<Frame>([...(this.#filteredFramesPacket ?? []).flat(), ...this.#frames]);
+        const stillInUse: Frame[] = [];
+        for (const frame of new Set(this.#retiredFrames)) {
+            if (inUse.has(frame)) {
+                stillInUse.push(frame);
+            }
+            else {
+                frame.release();
+            }
+        }
+        this.#retiredFrames = stillInUse;
+    }
+
     async #filterFrames(frames: Frame[]): Promise<Frame[]> {
         if (!this.#filterer) {
             return [...frames];
@@ -308,18 +373,44 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
         return filteredResult.flatMap(r => r.frames);
     }
 
-    async #createDecoder() {
-        // It's possible that we need to create decoder multiple times during the lifecycle of this extractor so we
-        // need to make sure we destroy the old one first if it exists
+    get uploadsFrames(): boolean {
+        return this.#frameRing !== null;
+    }
+
+    async uploadFrameAtTime(targetTime: number): Promise<FrameUpload | null> {
+        if (!this.#frameRing) {
+            throw new Error('Frames are uploaded only when the extractor was created with frameUploadSocket and decodes with NVDEC');
+        }
+        const frame = await this._getFrameAtPts(Math.round(this._timeToPTS(targetTime)));
+        if (!frame) {
+            return null;
+        }
+        const code = await this.#frameRing.upload(frame);
+        return {
+            width: frame.width,
+            height: frame.height,
+            code,
+            color: {
+                primaries: frame.color_primaries,
+                transfer: frame.color_trc,
+                matrix: frame.colorspace,
+                range: frame.color_range,
+            },
+        };
+    }
+
+    async #restartDecoder() {
         if (this.#decoder) {
-            await this.#decoder.flush();
-            this.#decoder = null;
+            await this.#decoder.reset();
+            this.#decoderDrained = false;
+            return;
         }
         this.#decoder = createDecoder({
             demuxer: this.#demuxer as Demuxer,
             streamIndex: this.#streamIndex,
             threadCount: this.#threadCount,
             nvidiaDecoderName: this.#nvidiaDecoderName,
+            hardwareFrames: this.#frameRing !== null,
         });
     }
 
@@ -413,6 +504,7 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
      */
     async _getFrameAtPts(targetPTS: number, SeekPTSOffset = 0): Promise<Frame> {
         VERBOSE && console.log('_getFrameAtPts', targetPTS, 'seekPTSOffset', SeekPTSOffset, 'duration', this.duration);
+        this.#releaseRetiredFrames();
         this.#packetReadCount = 0;
 
         // seek and create a decoder when retrieving a frame for the first time or when seeking backwards
@@ -434,7 +526,9 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
                 timestamp: targetPTS + SeekPTSOffset,
                 any: false,
             });
-            await this.#createDecoder();
+            await this.#restartDecoder();
+            this.#retireFrames(this.#frames);
+            this.#retireFrames(this.#filteredFramesPacket.flat() as Frame[]);
             this.#packet = null;
             this.#frames = [];
             this.#previousTargetPTS = targetPTS;
@@ -483,6 +577,7 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
             if (this.#frames.length !== 0) {
                 // filter the frames
                 filteredFrames = await this.#filterFrames(this.#frames);
+                this.#retireFrames(this.#frames);
                 VERBOSE && console.log('filteredFrames', filteredFrames.length, 'filteredFrames.pts:', JSON.stringify(filteredFrames.map(f => f.pts)), '-> target.pts:', targetPTS);
 
                 // get the closest frame to our target presentation timestamp (PTS)
@@ -495,13 +590,14 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
 
                 // The packet contains frames, but all of them have PTS larger than our a targetPTS (we looked too far)
                 if (!closestFrame) {
+                    this.#retireFrames(filteredFrames);
                     return outputFrame;
                 }
 
                 // store the filtered packet frames for later reuse
                 this.#filteredFramesPacket.unshift(filteredFrames);
                 if (this.#filteredFramesPacket.length > 2) {
-                    this.#filteredFramesPacket.pop();
+                    this.#retireFrames(this.#filteredFramesPacket.pop());
                 }
 
                 closestFramePTS = closestFrame?.pts;
@@ -549,7 +645,7 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
     /**
      * Get the next packet from the video stream and decode it into frames. Each frame has a presentation time stamp
      * (PTS). If we've reached the end of the stream and no more packets are available, we'll extract the last frames
-     * from the decoder and destroy it.
+     * from the decoder.
      */
     async _getNextPacketAndDecodeFrames() {
         const packet = await this._getNextVideoStreamPacket();
@@ -557,17 +653,17 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
 
         // extract frames from the packet
         let decodedFrames = null;
-        if (packet !== null && this.#decoder) {
+        const canDecode = this.#decoder && !this.#decoderDrained;
+        if (packet !== null && canDecode) {
             decodedFrames = await this.#decoder.decode(packet as Packet);
             VERBOSE && console.log('decodedFrames', decodedFrames.frames.length, decodedFrames.frames.map(f => f.pts));
         }
         // we've reached the end of the stream
         else {
-            if (this.#decoder) {
+            if (canDecode) {
                 VERBOSE && console.log('getting the last frames from the decoder');
-                // flush the decoder -- this will return the last frames and destroy the decoder
                 decodedFrames = await this.#decoder.flush();
-                this.#decoder = null;
+                this.#decoderDrained = true;
             }
             else {
                 // we don't have a decoder, so we can't decode any more frames
@@ -621,13 +717,19 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
 
     async dispose() {
         if (this.#decoder) {
-            await this.#decoder.flush();
+            this.#closeDecoder(this.#decoder);
             this.#decoder = null;
         }
+        this.#frameRing?.close();
+        this.#frameRing = null;
+        await Promise.all(this.#closingDecoders);
         this.#demuxer.forceClose();
         this.#filterer = null;
+        this.#retireFrames(this.#frames);
+        this.#retireFrames((this.#filteredFramesPacket ?? []).flat());
         this.#filteredFramesPacket = undefined;
         this.#frames = [];
+        this.#releaseRetiredFrames();
         this.#packet = null;
         this.#previousTargetPTS = null;
         this.#streamIndex = 0;

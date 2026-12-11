@@ -3,7 +3,8 @@ import {
     it,
     expect,
     afterAll,
-    beforeAll
+    beforeAll,
+    vi
 } from 'vitest';
 import { toMatchImageSnapshot } from 'jest-image-snapshot';
 import { createCanvas, createImageData } from 'canvas';
@@ -607,6 +608,191 @@ describe('FrameFusion', () => {
 
         await originalExtractor.dispose();
         await rgbaExtractor.dispose();
+    });
+
+    it('releases a returned frame on the next request after it leaves the cache', async() => {
+        // Arrange
+        const extractor = await BeamcoderExtractor.create({ inputFileOrUrl: TEST_VIDEO, outputPixelFormat: 'original' });
+        const { frame } = await extractor.getImageDataAtTime(0) as unknown as { frame: Frame; };
+
+        // Act
+        await extractor.getImageDataAtTime(5);
+        const planesUntilNextRequest = frame.data.length;
+        await extractor.getImageDataAtTime(5.1);
+
+        // Assert
+        expect(planesUntilNextRequest).toBe(3);
+        expect(frame.data).toEqual([]);
+        expect(frame.linesize).toEqual([]);
+
+        // Cleanup
+        await extractor.dispose();
+    });
+
+    it('releases frames that left the cache on every frame request, not only on image data requests', async() => {
+        // Arrange
+        const extractor = await BeamcoderExtractor.create({ inputFileOrUrl: TEST_VIDEO, outputPixelFormat: 'original' });
+        const { frame } = await extractor.getImageDataAtTime(0) as unknown as { frame: Frame; };
+        await extractor._getFrameAtPts(Math.round(extractor._timeToPTS(5)));
+
+        // Act
+        await extractor._getFrameAtPts(Math.round(extractor._timeToPTS(5.1)));
+
+        // Assert
+        expect(frame.data).toEqual([]);
+
+        // Cleanup
+        await extractor.dispose();
+    });
+
+    it('keeps a returned frame while it is still cached', async() => {
+        // Arrange
+        const extractor = await BeamcoderExtractor.create({ inputFileOrUrl: TEST_VIDEO, outputPixelFormat: 'original' });
+        const { frame } = await extractor.getImageDataAtTime(1) as unknown as { frame: Frame; };
+
+        // Act
+        const { frame: again } = await extractor.getImageDataAtTime(1) as unknown as { frame: Frame; };
+        await extractor.getImageDataAtTime(1 + 1 / FPS);
+
+        // Assert
+        expect(again).toBe(frame);
+        expect(frame.data.length).toBe(3);
+
+        // Cleanup
+        await extractor.dispose();
+    });
+
+    it('releases every frame on dispose', async() => {
+        // Arrange
+        const extractor = await BeamcoderExtractor.create({ inputFileOrUrl: TEST_VIDEO, outputPixelFormat: 'original' });
+        const { frame } = await extractor.getImageDataAtTime(1) as unknown as { frame: Frame; };
+
+        // Act
+        await extractor.dispose();
+
+        // Assert
+        expect(frame.data).toEqual([]);
+    });
+
+    it('refuses to decode with a closed decoder', async() => {
+        // Arrange
+        const demuxer = await native.demuxer(`file:${TEST_VIDEO}`);
+        const streamIndex = demuxer.streams.findIndex(stream => stream.codecpar.codec_type === 'video');
+        const decoder = native.decoder({ demuxer, stream_index: streamIndex });
+        await decoder.flush();
+
+        // Act
+        await decoder.close();
+
+        // Assert
+        expect(() => decoder.flush()).toThrow('Decoder is closed.');
+
+        // Cleanup
+        demuxer.forceClose();
+    });
+
+    it('prepares NVIDIA decoding in the background and tells whether it is available', async() => {
+        // Arrange
+        const prepare = BeamcoderExtractor.prepareNvidiaDecoding;
+
+        // Act
+        const preparing = prepare();
+        const available = await preparing;
+
+        // Assert
+        expect(preparing).toBeInstanceOf(Promise);
+        expect(typeof available).toBe('boolean');
+    });
+
+    it('probes the NVIDIA decoder for a codec at most once per process', async() => {
+        // Arrange
+        const decoder = vi.spyOn(native, 'decoder');
+        const create = () => BeamcoderExtractor.create({
+            inputFileOrUrl: './test/samples/bbb-smaller.mp4',
+            useNvidiaDecoderIfAvailable: true,
+            outputPixelFormat: 'original',
+        });
+
+        // Act
+        const first = await create();
+        const second = await create();
+
+        // Assert
+        const probes = decoder.mock.calls.filter(([options]) => options.name === 'h264_cuvid');
+        expect(probes.length).toBeLessThanOrEqual(1);
+
+        // Cleanup
+        decoder.mockRestore();
+        await first.dispose();
+        await second.dispose();
+    });
+
+    it('keeps one decoder across backward and far seeks', async() => {
+        // Arrange
+        const extractor = await BeamcoderExtractor.create({
+            inputFileOrUrl: './test/samples/bbb-smaller.mp4',
+        });
+        const decoder = vi.spyOn(native, 'decoder');
+
+        // Act
+        await extractor.getFrameAtTime(0);
+        await extractor.getFrameAtTime(8);
+        await extractor.getFrameAtTime(2);
+        await extractor.getFrameAtTime(1);
+
+        // Assert
+        expect(decoder).toHaveBeenCalledTimes(1);
+
+        // Cleanup
+        decoder.mockRestore();
+        await extractor.dispose();
+    });
+
+    it('decodes the requested frame after resetting the decoder', async() => {
+        // Arrange
+        const extractor = await BeamcoderExtractor.create({
+            inputFileOrUrl: './test/samples/countTo60.mp4',
+        });
+        await extractor.getFrameAtTime(1.5);
+
+        // Act
+        const frame = await extractor.getFrameAtTime(0.5);
+
+        // Assert
+        expect(Math.round(extractor.ptsToTime(frame.pts) * 30)).toBe(15);
+
+        // Cleanup
+        await extractor.dispose();
+    });
+
+    it('decodes frames as usual when no frame upload layer listens on frameUploadSocket', async() => {
+        // Arrange
+        const extractor = await BeamcoderExtractor.create({
+            inputFileOrUrl: './test/samples/bbb-smaller.mp4',
+            useNvidiaDecoderIfAvailable: true,
+            outputPixelFormat: 'original',
+            frameUploadSocket: '/nonexistent/frame-upload.sock',
+        });
+        const reference = await BeamcoderExtractor.create({
+            inputFileOrUrl: './test/samples/bbb-smaller.mp4',
+            useNvidiaDecoderIfAvailable: true,
+            outputPixelFormat: 'original',
+        });
+
+        // Act
+        const uploadError = await extractor.uploadFrameAtTime(1).catch(e => e);
+        const frame = (await extractor.getImageDataAtTime(1)).frame;
+        const referenceFrame = (await reference.getImageDataAtTime(1)).frame;
+
+        // Assert
+        expect(extractor.uploadsFrames).toBe(false);
+        expect(uploadError).toBeInstanceOf(Error);
+        expect(frame.format).toBe(referenceFrame.format);
+        frame.data.forEach((plane, i) => expect(plane.equals(referenceFrame.data[i])).toBe(true));
+
+        // Cleanup
+        await extractor.dispose();
+        await reference.dispose();
     });
 
     // we want to skip this test in CI because it's slow
