@@ -780,19 +780,72 @@ describe('FrameFusion', () => {
         });
 
         // Act
-        const uploadError = await extractor.uploadFrameAtTime(1).catch(e => e);
-        const frame = (await extractor.getImageDataAtTime(1)).frame;
+        const frame = await extractor.frameAtTime(1);
         const referenceFrame = (await reference.getImageDataAtTime(1)).frame;
 
         // Assert
         expect(extractor.uploadsFrames).toBe(false);
-        expect(uploadError).toBeInstanceOf(Error);
+        expect(frame.memory).toBe('cpu');
         expect(frame.format).toBe(referenceFrame.format);
-        frame.data.forEach((plane, i) => expect(plane.equals(referenceFrame.data[i])).toBe(true));
+        if (frame.memory === 'cpu') {
+            frame.data.forEach((plane, i) => expect(plane.equals(referenceFrame.data[i])).toBe(true));
+        }
 
         // Cleanup
         await extractor.dispose();
         await reference.dispose();
+    });
+
+    it('returns a decoded frame in CPU memory with its planes and colours', async() => {
+        // Arrange
+        const extractor = await BeamcoderExtractor.create({
+            inputFileOrUrl: './test/samples/bbb-smaller.mp4',
+            outputPixelFormat: 'original',
+        });
+        const reference = await BeamcoderExtractor.create({
+            inputFileOrUrl: './test/samples/bbb-smaller.mp4',
+            outputPixelFormat: 'original',
+        });
+        const referenceFrame = (await reference.getImageDataAtTime(1)).frame;
+
+        // Act
+        const frame = await extractor.frameAtTime(1);
+
+        // Assert
+        expect(frame).toEqual({
+            memory: 'cpu',
+            data: referenceFrame.data,
+            linesize: referenceFrame.linesize,
+            width: referenceFrame.width,
+            height: referenceFrame.height,
+            format: referenceFrame.format,
+            best_effort_timestamp: referenceFrame.best_effort_timestamp,
+            color_primaries: referenceFrame.color_primaries,
+            color_trc: referenceFrame.color_trc,
+            colorspace: referenceFrame.colorspace,
+            color_range: referenceFrame.color_range,
+        });
+
+        // Cleanup
+        await extractor.dispose();
+        await reference.dispose();
+    });
+
+    it('returns the frames of an RGBA extractor in CPU memory as RGBA', async() => {
+        // Arrange
+        const extractor = await BeamcoderExtractor.create({
+            inputFileOrUrl: './test/samples/bbb-smaller.mp4',
+        });
+
+        // Act
+        const frame = await extractor.frameAtTime(1);
+
+        // Assert
+        expect(frame.memory).toBe('cpu');
+        expect(frame.format).toBe('rgba');
+
+        // Cleanup
+        await extractor.dispose();
     });
 
     // we want to skip this test in CI because it's slow

@@ -104,12 +104,15 @@ const extractor = await BeamcoderExtractor.create({
     useNvidiaDecoderIfAvailable: true,
     frameUploadSocket: '/run/frame-upload.sock',
 });
-if (extractor.uploadsFrames) {
-    const upload = await extractor.uploadFrameAtTime(1.5);
-}
+const frame = await extractor.frameAtTime(1.5);
 ```
 
-`uploadsFrames` is true when the stream decodes with NVDEC into `nv12`. `uploadFrameAtTime` copies the frame into the next ring slot and resolves with `{ width, height, code, color }`, where `color` holds the frame's `primaries`, `transfer`, `matrix` and `range`. Upload the luma plane into an `R8` texture of `width` by `height` and the chroma plane into an `RG8` texture of half the size, each with `texSubImage2D` from a bound `PIXEL_UNPACK_BUFFER` and `UNPACK_ROW_LENGTH` set to the plane width plus `code`. The buffers must hold `(planeWidth + 1023) * planeHeight` texels. Upload every frame you get, in order: a slot is written again only after the texture copy of the frame four uploads earlier has run on the GPU.
+`frameAtTime` resolves with the frame at that time, or `null` when there is none. Both kinds of frame carry `width`, `height`, `format`, `best_effort_timestamp` and the ffmpeg colour fields `color_primaries`, `color_trc`, `colorspace` and `color_range`:
+
+- `{ memory: 'cpu', data, linesize, ... }` holds the planes in system memory, in the extractor's `outputPixelFormat`.
+- `{ memory: 'gpu', handle, format: 'nv12', ... }` is a frame copied into the next ring slot. Extractors give these when `uploadsFrames` is true, that is when the stream decodes with NVDEC into `nv12`.
+
+Upload the luma plane of a GPU frame into an `R8` texture of `width` by `height` and the chroma plane into an `RG8` texture of half the size, each with `texSubImage2D` from a bound `PIXEL_UNPACK_BUFFER` and `UNPACK_ROW_LENGTH` set to the plane width plus `handle`. The buffers must hold `(planeWidth + 1023) * planeHeight` texels. Upload every frame you get, in order: a slot is written again only after the texture copy of the frame four uploads earlier has run on the GPU.
 
 For a complete working project (with package.json, vite config, typescript config), see here: https://github.com/Lumen5/framefusion/tree/main/examples/mini-framefusion-example
 

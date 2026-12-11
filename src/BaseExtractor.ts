@@ -3,7 +3,7 @@ import type {
     Frame,
     Extractor
 } from '../framefusion';
-import type { ImageData } from './types';
+import type { CpuFrame, GpuFrame, ImageData } from './types';
 
 
 export class BaseExtractor implements Extractor {
@@ -43,6 +43,10 @@ export class BaseExtractor implements Extractor {
     }
 
     async getImageDataAtTime(targetTime: number): Promise<ImageData> {
+        throw new Error('Not implemented');
+    }
+
+    async frameAtTime(targetTime: number): Promise<CpuFrame | GpuFrame | null> {
         throw new Error('Not implemented');
     }
 
