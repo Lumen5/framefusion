@@ -38,6 +38,8 @@ export interface Extractor {
 
     get height(): number;
 
+    get uploadsFrames(): boolean;
+
     getFrameAtTime(targetTime: number): Promise<Frame>;
 
     getImageDataAtTime(targetTime: number): Promise<ImageData>;
@@ -76,6 +78,14 @@ export interface Extractor {
 //
 // run();
 //
+
+export function createExtractor(args: ExtractorArgs): Promise<Extractor> {
+    return BeamcoderExtractor.create(args);
+}
+
+export function prepareNvidiaDecoding(): Promise<boolean> {
+    return BeamcoderExtractor.prepareNvidiaDecoding();
+}
 
 export type { CpuFrame, GpuFrame, GpuFrameFormat } from './src/types';
 export { BeamcoderExtractor, CachedVideoDownloader };

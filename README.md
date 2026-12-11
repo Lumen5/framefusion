@@ -50,12 +50,12 @@ yarn add @lumen5/framefusion
 # Example usage
 
 ```typescript
-import { BeamcoderExtractor } from '@lumen5/framefusion';
+import { createExtractor } from '@lumen5/framefusion';
 
 const inputFile = './video.mp4';
 
 async function run() {
-    const extractor = await BeamcoderExtractor.create({
+    const extractor = await createExtractor({
         inputFile,
     });
 
@@ -80,11 +80,13 @@ With `outputPixelFormat: 'original'` frames come out in the format the decoder p
 Pass `useNvidiaDecoderIfAvailable: true` to decode on an NVIDIA GPU with NVDEC when it is available. It is off by default.
 
 ```typescript
-const extractor = await BeamcoderExtractor.create({
+const extractor = await createExtractor({
     inputFile,
     useNvidiaDecoderIfAvailable: true,
 });
 ```
+
+Call `prepareNvidiaDecoding()` early to open the CUDA device in the background; it resolves with whether NVDEC is available.
 
 NVDEC is used for H.264, HEVC, AV1, MPEG-1, MPEG-2, MPEG-4 Part 2 and VC-1 streams in `yuv420p`, `yuvj420p` or `yuv420p10le`. VP8 and VP9 keep using libvpx, which decodes their alpha channel. Frames are copied back to system memory. Decoders share one CUDA context per process.
 
@@ -99,7 +101,7 @@ On Linux, frames decoded with NVDEC can go straight into WebGL textures without 
 Pass the layer's socket as `frameUploadSocket`:
 
 ```javascript
-const extractor = await BeamcoderExtractor.create({
+const extractor = await createExtractor({
     inputFileOrUrl: '/path/to/video.mp4',
     useNvidiaDecoderIfAvailable: true,
     frameUploadSocket: '/run/frame-upload.sock',
