@@ -1,4 +1,4 @@
-import type { ImageData } from './src/types';
+import type { CpuFrame, GpuFrame, ImageData } from './src/types';
 import { BeamcoderExtractor } from './src/backends/beamcoder.js';
 import { CachedVideoDownloader } from './src/cachedVideoDownloader';
 
@@ -42,6 +42,8 @@ export interface Extractor {
 
     getImageDataAtTime(targetTime: number): Promise<ImageData>;
 
+    frameAtTime(targetTime: number): Promise<CpuFrame | GpuFrame | null>;
+
     dispose(): Promise<void>;
 }
 
@@ -75,4 +77,5 @@ export interface Extractor {
 // run();
 //
 
+export type { CpuFrame, GpuFrame, GpuFrameFormat } from './src/types';
 export { BeamcoderExtractor, CachedVideoDownloader };

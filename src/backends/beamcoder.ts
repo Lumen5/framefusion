@@ -8,7 +8,7 @@ import type {
     Stream
 } from '../native';
 import native from '../native';
-import type { FrameUpload, ImageData } from '../types';
+import type { CpuFrame, GpuFrame, ImageData } from '../types';
 import { BaseExtractor } from '../BaseExtractor';
 import type { Extractor, ExtractorArgs, InterpolateMode } from '../../framefusion';
 import { DownloadVideoURL } from '../DownloadVideoURL';
@@ -377,25 +377,34 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
         return this.#frameRing !== null;
     }
 
-    async uploadFrameAtTime(targetTime: number): Promise<FrameUpload | null> {
-        if (!this.#frameRing) {
-            throw new Error('Frames are uploaded only when the extractor was created with frameUploadSocket and decodes with NVDEC');
-        }
+    async frameAtTime(targetTime: number): Promise<CpuFrame | GpuFrame | null> {
         const frame = await this._getFrameAtPts(Math.round(this._timeToPTS(targetTime)));
         if (!frame) {
             return null;
         }
-        const code = await this.#frameRing.upload(frame);
-        return {
+        const description = {
             width: frame.width,
             height: frame.height,
-            code,
-            color: {
-                primaries: frame.color_primaries,
-                transfer: frame.color_trc,
-                matrix: frame.colorspace,
-                range: frame.color_range,
-            },
+            best_effort_timestamp: frame.best_effort_timestamp,
+            color_primaries: frame.color_primaries,
+            color_trc: frame.color_trc,
+            colorspace: frame.colorspace,
+            color_range: frame.color_range,
+        };
+        if (!this.#frameRing) {
+            return {
+                memory: 'cpu',
+                data: frame.data,
+                linesize: frame.linesize,
+                format: frame.format,
+                ...description,
+            };
+        }
+        return {
+            memory: 'gpu',
+            handle: await this.#frameRing.upload(frame),
+            format: 'nv12',
+            ...description,
         };
     }
 

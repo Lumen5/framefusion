@@ -24,9 +24,21 @@ export type FrameColor = {
     range?: string;
 };
 
-export type FrameUpload = {
+export type CpuFrame = Frame & {
+    memory: 'cpu';
+};
+
+export type GpuFrameFormat = 'nv12';
+
+export type GpuFrame = {
+    memory: 'gpu';
+    handle: number;
     width: number;
     height: number;
-    code: number;
-    color: FrameColor;
+    format: GpuFrameFormat;
+    best_effort_timestamp?: number | bigint;
+    color_primaries?: string;
+    color_trc?: string;
+    colorspace?: string;
+    color_range?: string;
 };
