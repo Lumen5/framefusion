@@ -142,7 +142,7 @@ We also want to build the library in a way that we can provide different backend
 
 Only point 1 is implemented so far (Extracting frames from videos).
 
-We also only provide one FFmpeg backend (`BeamcoderExtractor`, the name is kept for compatibility) and we still have to figure out how we can swap backends. This could be through different npm packages.
+We also only provide one FFmpeg backend and we still have to figure out how we can swap backends. This could be through different npm packages.
 
 # Contributing
 

@@ -1,9 +1,9 @@
-import { BeamcoderExtractor } from 'framefusion';
+import { createExtractor } from '@lumen5/framefusion';
 
 const inputFileOrUrl = './video.mp4';
 
 async function run() {
-    const extractor = await BeamcoderExtractor.create({
+    const extractor = await createExtractor({
         inputFileOrUrl,
         // outputFile: 'image-%04d.png', // Uncomment to ouput files to disk
     });

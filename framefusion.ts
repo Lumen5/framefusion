@@ -1,5 +1,5 @@
 import type { CpuFrame, GpuFrame, ImageData } from './src/types';
-import { BeamcoderExtractor } from './src/backends/beamcoder.js';
+import { FFmpegExtractor } from './src/backends/ffmpeg.js';
 import { CachedVideoDownloader } from './src/cachedVideoDownloader';
 
 export type Frame = {
@@ -67,7 +67,7 @@ export interface Extractor {
 // const TEST_VIDEO = './samples/bbb10m.mp4';
 // export const run = async() => {
 //     // Arrange
-//     const extractor = await BeamcoderExtractor.create({
+//     const extractor = await createExtractor({
 //         inputFileOrUrl: TEST_VIDEO,
 //     });
 //
@@ -80,12 +80,12 @@ export interface Extractor {
 //
 
 export function createExtractor(args: ExtractorArgs): Promise<Extractor> {
-    return BeamcoderExtractor.create(args);
+    return FFmpegExtractor.create(args);
 }
 
 export function prepareNvidiaDecoding(): Promise<boolean> {
-    return BeamcoderExtractor.prepareNvidiaDecoding();
+    return FFmpegExtractor.prepareNvidiaDecoding();
 }
 
 export type { CpuFrame, GpuFrame, GpuFrameFormat } from './src/types';
-export { BeamcoderExtractor, CachedVideoDownloader };
+export { CachedVideoDownloader };
