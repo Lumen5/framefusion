@@ -9,7 +9,7 @@ import {
 import { toMatchImageSnapshot } from 'jest-image-snapshot';
 import { createCanvas, createImageData } from 'canvas';
 import httpServer from 'http-server';
-import { BeamcoderExtractor } from '../src/backends/beamcoder';
+import { FFmpegExtractor } from '../src/backends/ffmpeg';
 import native from '../src/native';
 import type { Frame } from '../src/native';
 
@@ -51,7 +51,7 @@ describe('FrameFusion', () => {
 
     it('can get dimensions', async() => {
         // Arrange
-        const extractor = await BeamcoderExtractor.create({
+        const extractor = await FFmpegExtractor.create({
             inputFileOrUrl: 'https://storage.googleapis.com/lumen5-prod-images/countTo60.mp4',
         });
 
@@ -65,7 +65,7 @@ describe('FrameFusion', () => {
 
     it('can get duration from mp4', async() => {
         // Arrange
-        const extractor = await BeamcoderExtractor.create({
+        const extractor = await FFmpegExtractor.create({
             inputFileOrUrl: 'https://storage.googleapis.com/lumen5-prod-images/countTo60.mp4',
         });
 
@@ -78,7 +78,7 @@ describe('FrameFusion', () => {
 
     it('can get duration from webm', async() => {
         // Arrange
-        const extractor = await BeamcoderExtractor.create({
+        const extractor = await FFmpegExtractor.create({
             inputFileOrUrl: 'https://storage.googleapis.com/lumen5-prod-video/anita-6uTzyZtNRKztypC.webm',
         });
 
@@ -91,7 +91,7 @@ describe('FrameFusion', () => {
 
     it('can get duration when audio stream is longer than video stream', async() => {
         // Arrange
-        const extractor = await BeamcoderExtractor.create({
+        const extractor = await FFmpegExtractor.create({
             inputFileOrUrl: 'https://storage.googleapis.com/lumen5-prod-video/fixed_tmpRjwSJC.mp4',
         });
 
@@ -106,7 +106,7 @@ describe('FrameFusion', () => {
         const FIXTURE_AV_DURATION_S = 2;
 
         // Arrange
-        const extractor = await BeamcoderExtractor.create({
+        const extractor = await FFmpegExtractor.create({
             inputFileOrUrl: './test/samples/three-streams-with-long-subtitle.mp4',
         });
 
@@ -121,7 +121,7 @@ describe('FrameFusion', () => {
     });
 
     it('only reads a few packets to get the next frame after a seek', async() => {
-        const extractor = await BeamcoderExtractor.create({
+        const extractor = await FFmpegExtractor.create({
             inputFileOrUrl: 'https://storage.googleapis.com/lumen5-prod-video/mvc-4k-new-orleans-a053c0340725rv-112014WA74Rf.mp4',
         });
 
@@ -143,7 +143,7 @@ describe('FrameFusion', () => {
 
     it('Only reads a few packets when getting frames which are far apart', async() => {
         // Arrange
-        const extractor = await BeamcoderExtractor.create({
+        const extractor = await FFmpegExtractor.create({
             inputFileOrUrl: 'https://storage.googleapis.com/lumen5-prod-video/mvc-4k-new-orleans-a053c0340725rv-112014WA74Rf.mp4',
         });
 
@@ -164,7 +164,7 @@ describe('FrameFusion', () => {
 
     it('can identify video stream index', async() => {
         // Arrange
-        const extractor = await BeamcoderExtractor.create({
+        const extractor = await FFmpegExtractor.create({
             inputFileOrUrl: './test/samples/audio-is-stream0-video-is-stream1.mp4',
             threadCount: 8,
         });
@@ -181,7 +181,7 @@ describe('FrameFusion', () => {
 
     it('can get frame from vp8 encoded webm with alpha', async() => {
         // Arrange
-        const extractor = await BeamcoderExtractor.create({
+        const extractor = await FFmpegExtractor.create({
             inputFileOrUrl: './test/samples/vp8-webm-with-alpha.webm',
             threadCount: 8,
         });
@@ -203,7 +203,7 @@ describe('FrameFusion', () => {
 
     it('can get frame from vp9 encoded webm with alpha', async() => {
         // Arrange
-        const extractor = await BeamcoderExtractor.create({
+        const extractor = await FFmpegExtractor.create({
             inputFileOrUrl: './test/samples/vp9-webm-with-alpha.webm',
             threadCount: 8,
         });
@@ -225,7 +225,7 @@ describe('FrameFusion', () => {
 
     it('can get first frame from vp9 encoded webm with alpha', async() => {
         // Arrange
-        const extractor = await BeamcoderExtractor.create({
+        const extractor = await FFmpegExtractor.create({
             inputFileOrUrl: './test/samples/vp9-webm-with-alpha.webm',
             threadCount: 8,
         });
@@ -250,7 +250,7 @@ describe('FrameFusion', () => {
         // caller plays the video at a lower playback rate than the source video.
 
         // Arrange
-        const extractor = await BeamcoderExtractor.create({
+        const extractor = await FFmpegExtractor.create({
             inputFileOrUrl: 'https://storage.googleapis.com/lumen5-prod-images/countTo60.mp4',
         });
         const times = [
@@ -288,7 +288,7 @@ describe('FrameFusion', () => {
 
     it('can get the last frame multiple times', async() => {
         // Arrange
-        const extractor = await BeamcoderExtractor.create({
+        const extractor = await FFmpegExtractor.create({
             inputFileOrUrl: 'https://storage.googleapis.com/lumen5-prod-images/countTo60.mp4',
         });
         const times = [
@@ -318,7 +318,7 @@ describe('FrameFusion', () => {
 
     it('can get all frames', async() => {
         // Arrange
-        const extractor = await BeamcoderExtractor.create({
+        const extractor = await FFmpegExtractor.create({
             inputFileOrUrl: 'https://storage.googleapis.com/lumen5-prod-images/countTo60.mp4',
         });
 
@@ -334,7 +334,7 @@ describe('FrameFusion', () => {
 
     it('can get all frames (low framerate)', async() => {
         // Arrange
-        const extractor = await BeamcoderExtractor.create({
+        const extractor = await FFmpegExtractor.create({
             inputFileOrUrl: TEST_VIDEO_LOW_FRAMERATE,
         });
 
@@ -350,7 +350,7 @@ describe('FrameFusion', () => {
 
     it('can get frame towards to end when decoder is flushed', async() => {
         // Arrange
-        const extractor = await BeamcoderExtractor.create({
+        const extractor = await FFmpegExtractor.create({
             inputFileOrUrl: 'https://storage.googleapis.com/lumen5-prod-video/fixed_tmpRjwSJC.mp4',
         });
 
@@ -368,7 +368,7 @@ describe('FrameFusion', () => {
 
     it('can get frame towards to end when no packets are available', async() => {
         // Arrange
-        const extractor = await BeamcoderExtractor.create({
+        const extractor = await FFmpegExtractor.create({
             inputFileOrUrl: 'https://storage.googleapis.com/lumen5-prod-video/fixed_tmpRjwSJC.mp4',
         });
 
@@ -385,7 +385,7 @@ describe('FrameFusion', () => {
 
     it('can get frames at random times (forward and backward)', async() => {
         // Arrange
-        const extractor = await BeamcoderExtractor.create({
+        const extractor = await FFmpegExtractor.create({
             inputFileOrUrl: 'https://storage.googleapis.com/lumen5-prod-images/countTo60.mp4',
         });
         const times_to_get = [
@@ -414,7 +414,7 @@ describe('FrameFusion', () => {
     });
 
     it('can get frames when looping', async() => {
-        const extractor = await BeamcoderExtractor.create({
+        const extractor = await FFmpegExtractor.create({
             inputFileOrUrl: 'https://media-share.lumen5.com/proxy-url/?url=https%3A%2F%2Fmedia.tenor.com%2F37odVJNnxHEAAAPo%2Fdominos-dominos-pizza.mp4',
         });
 
@@ -427,7 +427,7 @@ describe('FrameFusion', () => {
 
     it('can get the first 10 frames', async() => {
         // Arrange
-        const extractor = await BeamcoderExtractor.create({
+        const extractor = await FFmpegExtractor.create({
             inputFileOrUrl: 'https://storage.googleapis.com/lumen5-prod-images/countTo60.mp4',
         });
         const rgbaFrameBuffer = new Uint8ClampedArray(extractor.width * extractor.height * 4);
@@ -455,7 +455,7 @@ describe('FrameFusion', () => {
         // Arrange
         // This test is pretty slow because our countTo60 video only has 1 I-frame. We have to run through all packets
         // to get the last ones.
-        const extractor = await BeamcoderExtractor.create({
+        const extractor = await FFmpegExtractor.create({
             inputFileOrUrl: 'https://storage.googleapis.com/lumen5-prod-images/countTo60.mp4',
         });
         const rgbaFrameBuffer = new Uint8ClampedArray(extractor.width * extractor.height * 4);
@@ -489,7 +489,7 @@ describe('FrameFusion', () => {
         // pts=31744
         // pts_time=2.066667
         // it should return 60, 61, 62 frames
-        const extractor = await BeamcoderExtractor.create({
+        const extractor = await FFmpegExtractor.create({
             inputFileOrUrl: TEST_VIDEO_COUNT_0_TO_179,
         });
         const rgbaFrameBuffer = new Uint8ClampedArray(extractor.width * extractor.height * 4);
@@ -515,7 +515,7 @@ describe('FrameFusion', () => {
         // Arrange
         // This test is pretty slow because our countTo60 video only has 1 I-frame. We have to run through all packets
         // to get the last ones.
-        const extractor = await BeamcoderExtractor.create({
+        const extractor = await FFmpegExtractor.create({
             inputFileOrUrl: 'https://storage.googleapis.com/lumen5-prod-images/countTo60.mp4',
         });
 
@@ -546,7 +546,7 @@ describe('FrameFusion', () => {
     ])('decodes the same frames with useNvidiaDecoderIfAvailable (%s)', async(inputFileOrUrl) => {
         const times = [0, 0.5, 2, 1, 5.3];
         const decode = async(useNvidiaDecoderIfAvailable: boolean) => {
-            const extractor = await BeamcoderExtractor.create({
+            const extractor = await FFmpegExtractor.create({
                 inputFileOrUrl,
                 useNvidiaDecoderIfAvailable,
             });
@@ -588,11 +588,11 @@ describe('FrameFusion', () => {
             });
             const [rgbaFrame] = (await filterer.filter([{ name: 'in0:v', frames: [frame] }]))[0].frames;
             const rgba = new Uint8ClampedArray(frame.width * frame.height * 4);
-            BeamcoderExtractor._setFrameDataToRGBABufferTarget(rgbaFrame, rgba);
+            FFmpegExtractor._setFrameDataToRGBABufferTarget(rgbaFrame, rgba);
             return Buffer.from(rgba.buffer);
         };
-        const originalExtractor = await BeamcoderExtractor.create({ inputFileOrUrl, outputPixelFormat: 'original' });
-        const rgbaExtractor = await BeamcoderExtractor.create({ inputFileOrUrl });
+        const originalExtractor = await FFmpegExtractor.create({ inputFileOrUrl, outputPixelFormat: 'original' });
+        const rgbaExtractor = await FFmpegExtractor.create({ inputFileOrUrl });
 
         for (const time of [0, 0.5, 1.2]) {
             const { frame } = await originalExtractor.getImageDataAtTime(time) as unknown as { frame: Frame; };
@@ -612,7 +612,7 @@ describe('FrameFusion', () => {
 
     it('releases a returned frame on the next request after it leaves the cache', async() => {
         // Arrange
-        const extractor = await BeamcoderExtractor.create({ inputFileOrUrl: TEST_VIDEO, outputPixelFormat: 'original' });
+        const extractor = await FFmpegExtractor.create({ inputFileOrUrl: TEST_VIDEO, outputPixelFormat: 'original' });
         const { frame } = await extractor.getImageDataAtTime(0) as unknown as { frame: Frame; };
 
         // Act
@@ -631,7 +631,7 @@ describe('FrameFusion', () => {
 
     it('releases frames that left the cache on every frame request, not only on image data requests', async() => {
         // Arrange
-        const extractor = await BeamcoderExtractor.create({ inputFileOrUrl: TEST_VIDEO, outputPixelFormat: 'original' });
+        const extractor = await FFmpegExtractor.create({ inputFileOrUrl: TEST_VIDEO, outputPixelFormat: 'original' });
         const { frame } = await extractor.getImageDataAtTime(0) as unknown as { frame: Frame; };
         await extractor._getFrameAtPts(Math.round(extractor._timeToPTS(5)));
 
@@ -647,7 +647,7 @@ describe('FrameFusion', () => {
 
     it('keeps a returned frame while it is still cached', async() => {
         // Arrange
-        const extractor = await BeamcoderExtractor.create({ inputFileOrUrl: TEST_VIDEO, outputPixelFormat: 'original' });
+        const extractor = await FFmpegExtractor.create({ inputFileOrUrl: TEST_VIDEO, outputPixelFormat: 'original' });
         const { frame } = await extractor.getImageDataAtTime(1) as unknown as { frame: Frame; };
 
         // Act
@@ -664,7 +664,7 @@ describe('FrameFusion', () => {
 
     it('releases every frame on dispose', async() => {
         // Arrange
-        const extractor = await BeamcoderExtractor.create({ inputFileOrUrl: TEST_VIDEO, outputPixelFormat: 'original' });
+        const extractor = await FFmpegExtractor.create({ inputFileOrUrl: TEST_VIDEO, outputPixelFormat: 'original' });
         const { frame } = await extractor.getImageDataAtTime(1) as unknown as { frame: Frame; };
 
         // Act
@@ -693,7 +693,7 @@ describe('FrameFusion', () => {
 
     it('prepares NVIDIA decoding in the background and tells whether it is available', async() => {
         // Arrange
-        const prepare = BeamcoderExtractor.prepareNvidiaDecoding;
+        const prepare = FFmpegExtractor.prepareNvidiaDecoding;
 
         // Act
         const preparing = prepare();
@@ -707,7 +707,7 @@ describe('FrameFusion', () => {
     it('probes the NVIDIA decoder for a codec at most once per process', async() => {
         // Arrange
         const decoder = vi.spyOn(native, 'decoder');
-        const create = () => BeamcoderExtractor.create({
+        const create = () => FFmpegExtractor.create({
             inputFileOrUrl: './test/samples/bbb-smaller.mp4',
             useNvidiaDecoderIfAvailable: true,
             outputPixelFormat: 'original',
@@ -729,7 +729,7 @@ describe('FrameFusion', () => {
 
     it('keeps one decoder across backward and far seeks', async() => {
         // Arrange
-        const extractor = await BeamcoderExtractor.create({
+        const extractor = await FFmpegExtractor.create({
             inputFileOrUrl: './test/samples/bbb-smaller.mp4',
         });
         const decoder = vi.spyOn(native, 'decoder');
@@ -750,7 +750,7 @@ describe('FrameFusion', () => {
 
     it('decodes the requested frame after resetting the decoder', async() => {
         // Arrange
-        const extractor = await BeamcoderExtractor.create({
+        const extractor = await FFmpegExtractor.create({
             inputFileOrUrl: './test/samples/countTo60.mp4',
         });
         await extractor.getFrameAtTime(1.5);
@@ -767,13 +767,13 @@ describe('FrameFusion', () => {
 
     it('decodes frames as usual when no frame upload layer listens on frameUploadSocket', async() => {
         // Arrange
-        const extractor = await BeamcoderExtractor.create({
+        const extractor = await FFmpegExtractor.create({
             inputFileOrUrl: './test/samples/bbb-smaller.mp4',
             useNvidiaDecoderIfAvailable: true,
             outputPixelFormat: 'original',
             frameUploadSocket: '/nonexistent/frame-upload.sock',
         });
-        const reference = await BeamcoderExtractor.create({
+        const reference = await FFmpegExtractor.create({
             inputFileOrUrl: './test/samples/bbb-smaller.mp4',
             useNvidiaDecoderIfAvailable: true,
             outputPixelFormat: 'original',
@@ -798,11 +798,11 @@ describe('FrameFusion', () => {
 
     it('returns a decoded frame in CPU memory with its planes and colours', async() => {
         // Arrange
-        const extractor = await BeamcoderExtractor.create({
+        const extractor = await FFmpegExtractor.create({
             inputFileOrUrl: './test/samples/bbb-smaller.mp4',
             outputPixelFormat: 'original',
         });
-        const reference = await BeamcoderExtractor.create({
+        const reference = await FFmpegExtractor.create({
             inputFileOrUrl: './test/samples/bbb-smaller.mp4',
             outputPixelFormat: 'original',
         });
@@ -833,7 +833,7 @@ describe('FrameFusion', () => {
 
     it('returns the frames of an RGBA extractor in CPU memory as RGBA', async() => {
         // Arrange
-        const extractor = await BeamcoderExtractor.create({
+        const extractor = await FFmpegExtractor.create({
             inputFileOrUrl: './test/samples/bbb-smaller.mp4',
         });
 
@@ -856,7 +856,7 @@ describe('FrameFusion', () => {
         for (let i = 0; i < samples; i++) {
             // Arrange
             // here we make small currentTime increments, mimicking playback
-            const extractor = await BeamcoderExtractor.create({
+            const extractor = await FFmpegExtractor.create({
                 inputFileOrUrl: TEST_VIDEO,
             });
 

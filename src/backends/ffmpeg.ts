@@ -194,7 +194,7 @@ const MAX_RECURSION = 5;
 /**
  * A simple extractor that uses FFmpeg to extract frames from a video file.
  */
-export class BeamcoderExtractor extends BaseExtractor implements Extractor {
+export class FFmpegExtractor extends BaseExtractor implements Extractor {
     /**
      * The demuxer reads the file and outputs packet streams
      */
@@ -276,8 +276,8 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
      * Encoder/Decoder construction is async, so it can't be put in a regular constructor.
      * Use and await this method to generate an extractor.
      */
-    static async create(args: ExtractorArgs): Promise<BeamcoderExtractor> {
-        const extractor = new BeamcoderExtractor();
+    static async create(args: ExtractorArgs): Promise<FFmpegExtractor> {
+        const extractor = new FFmpegExtractor();
         await extractor.init(args);
         return extractor;
     }
@@ -474,7 +474,7 @@ export class BeamcoderExtractor extends BaseExtractor implements Extractor {
         }
 
         if (rgbaBufferTarget) {
-            BeamcoderExtractor._setFrameDataToRGBABufferTarget(frame, rgbaBufferTarget);
+            FFmpegExtractor._setFrameDataToRGBABufferTarget(frame, rgbaBufferTarget);
         }
 
         return {

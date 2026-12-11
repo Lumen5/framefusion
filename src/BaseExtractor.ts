@@ -34,6 +34,10 @@ export class BaseExtractor implements Extractor {
         throw new Error('Not implemented');
     }
 
+    get uploadsFrames(): boolean {
+        throw new Error('Not implemented');
+    }
+
     async seekToPTS(targetPts: number) {
         throw new Error('Not implemented');
     }
