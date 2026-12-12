@@ -13,7 +13,7 @@ If no prebuild matches, or with `npm_config_build_from_source=@lumen5/framefusio
 
 Supported platforms: Linux x64, Linux arm64, macOS arm64 (macOS 15 or later).
 
-Build requirements for compiling from source: Python 3, a C++ toolchain, `curl`, `pkg-config`, a static `libvpx` and, on Linux x64, `nasm`.
+Build requirements for compiling from source: Python 3, a C++ toolchain, `curl`, `pkg-config`, a static `libvpx`, on Linux `clang` to compile FFmpeg's CUDA filters, and on Linux x64 `nasm`.
 
 ## Mac
 
@@ -25,7 +25,7 @@ yarn install
 ## Linux
 
 ```
-sudo apt-get install -y build-essential python3 curl pkg-config libvpx-dev nasm
+sudo apt-get install -y build-essential python3 curl pkg-config libvpx-dev nasm clang
 yarn install
 ```
 
@@ -112,9 +112,9 @@ const frame = await extractor.frameAtTime(1.5);
 `frameAtTime` resolves with the frame at that time, or `null` when there is none. Both kinds of frame carry `width`, `height`, `format`, `best_effort_timestamp` and the ffmpeg colour fields `color_primaries`, `color_trc`, `colorspace` and `color_range`:
 
 - `{ memory: 'cpu', data, linesize, ... }` holds the planes in system memory, in the extractor's `outputPixelFormat`.
-- `{ memory: 'gpu', handle, format: 'nv12', ... }` is a frame copied into the next ring slot. Extractors give these when `uploadsFrames` is true, that is when the stream decodes with NVDEC into `nv12`.
+- `{ memory: 'gpu', handle, format: 'rgba', ... }` is a frame converted to RGBA on the GPU and copied into the next ring slot. Extractors give these when `uploadsFrames` is true, that is when the stream decodes with NVDEC into `nv12`.
 
-Upload the luma plane of a GPU frame into an `R8` texture of `width` by `height` and the chroma plane into an `RG8` texture of half the size, each with `texSubImage2D` from a bound `PIXEL_UNPACK_BUFFER` and `UNPACK_ROW_LENGTH` set to the plane width plus `handle`. The buffers must hold `(planeWidth + 1023) * planeHeight` texels. Upload every frame you get, in order: a slot is written again only after the texture copy of the frame four uploads earlier has run on the GPU.
+framefusion converts these frames from NV12 with FFmpeg's `scale_cuda` filter, using the colour matrix and range of the frame. Upload a GPU frame into an `RGBA8` texture of `width` by `height` with `texSubImage2D` from a bound `PIXEL_UNPACK_BUFFER` and `UNPACK_ROW_LENGTH` set to `width` plus `handle`. The buffer must hold `(width + 1023) * height` texels. Upload every frame you get, in order: a slot is written again only after the texture copy of the frame four uploads earlier has run on the GPU.
 
 For a complete working project (with package.json, vite config, typescript config), see here: https://github.com/Lumen5/framefusion/tree/main/examples/mini-framefusion-example
 

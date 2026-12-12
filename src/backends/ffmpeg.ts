@@ -403,7 +403,7 @@ export class FFmpegExtractor extends BaseExtractor implements Extractor {
         return {
             memory: 'gpu',
             handle: await this.#frameRing.upload(frame),
-            format: 'nv12',
+            format: 'rgba',
             ...description,
         };
     }

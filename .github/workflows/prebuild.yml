@@ -32,7 +32,7 @@ jobs:
 
       - name: Install system dependencies (Linux)
         if: matrix.platform == 'linux'
-        run: sudo apt-get update && sudo apt-get install -y libvpx-dev nasm
+        run: sudo apt-get update && sudo apt-get install -y libvpx-dev nasm clang
 
       - name: Install system dependencies (macOS)
         if: matrix.platform == 'darwin'

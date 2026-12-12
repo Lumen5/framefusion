@@ -9,6 +9,7 @@
 #include <chrono>
 #include <thread>
 #include <iterator>
+#include <memory>
 #include <cstring>
 #include <stdexcept>
 
@@ -25,6 +26,20 @@ namespace {
 
 constexpr uint32_t kSequenceSpan = 16;
 constexpr uint32_t kHeaderValues = 6;
+constexpr uint32_t kRgbaTexelSize = 4;
+constexpr const char* kRgbaFilter = "scale_cuda=format=rgba";
+
+struct FreeFrame {
+    void operator()(AVFrame* frame) const {
+        av_frame_free(&frame);
+    }
+};
+
+void CheckAv(const char* what, int result) {
+    if (result < 0) {
+        throw std::runtime_error(AvErrorMessage(std::string(what) + " failed: ", result));
+    }
+}
 
 std::string CudaError(CudaFunctions* cuda, const char* what, CUresult result) {
     const char* name = nullptr;
@@ -157,7 +172,6 @@ FrameRing::FrameRing(const Napi::CallbackInfo& info) : Napi::ObjectWrap<FrameRin
         id_ = header[0];
         slots_ = header[1];
         pitch_ = header[4];
-        chromaOffset_ = header[5];
         Check(cuda_, "cuCtxPushCurrent", cuda_->cuCtxPushCurrent(context_));
         CUcontext popped;
         try {
@@ -232,6 +246,81 @@ void FrameRing::Release() {
     }
     cuda_free_functions(&cuda_);
     av_buffer_unref(&device_);
+    avfilter_graph_free(&graph_);
+    graphSource_ = nullptr;
+    graphSink_ = nullptr;
+}
+
+void FrameRing::BuildRgbaGraph(const AVFrame* frame) {
+    avfilter_graph_free(&graph_);
+    graphSource_ = nullptr;
+    graphSink_ = nullptr;
+    graph_ = avfilter_graph_alloc();
+    if (graph_ == nullptr) {
+        throw std::runtime_error("Cannot allocate the RGBA filter graph.");
+    }
+    graph_->nb_threads = 1;
+    graphSource_ = avfilter_graph_alloc_filter(graph_, avfilter_get_by_name("buffer"), "in");
+    graphSink_ = avfilter_graph_alloc_filter(graph_, avfilter_get_by_name("buffersink"), "out");
+    if (graphSource_ == nullptr || graphSink_ == nullptr) {
+        throw std::runtime_error("Cannot allocate the RGBA filter graph.");
+    }
+    AVBufferSrcParameters* parameters = av_buffersrc_parameters_alloc();
+    if (parameters == nullptr) {
+        throw std::runtime_error("Cannot allocate the RGBA filter graph.");
+    }
+    parameters->format = AV_PIX_FMT_CUDA;
+    parameters->width = frame->width;
+    parameters->height = frame->height;
+    parameters->time_base = AVRational{1, 1000000};
+    parameters->sample_aspect_ratio = AVRational{1, 1};
+    parameters->hw_frames_ctx = frame->hw_frames_ctx;
+    parameters->color_space = frame->colorspace;
+    parameters->color_range = frame->color_range;
+    int result = av_buffersrc_parameters_set(graphSource_, parameters);
+    av_free(parameters);
+    CheckAv("av_buffersrc_parameters_set", result);
+    CheckAv("Initializing the RGBA filter source", avfilter_init_str(graphSource_, nullptr));
+    CheckAv("Initializing the RGBA filter sink", avfilter_init_str(graphSink_, nullptr));
+    AVFilterInOut* inputs = avfilter_inout_alloc();
+    AVFilterInOut* outputs = avfilter_inout_alloc();
+    if (inputs == nullptr || outputs == nullptr) {
+        avfilter_inout_free(&inputs);
+        avfilter_inout_free(&outputs);
+        throw std::runtime_error("Cannot allocate the RGBA filter graph.");
+    }
+    outputs->name = av_strdup("in");
+    outputs->filter_ctx = graphSource_;
+    inputs->name = av_strdup("out");
+    inputs->filter_ctx = graphSink_;
+    result = avfilter_graph_parse_ptr(graph_, kRgbaFilter, &inputs, &outputs, nullptr);
+    avfilter_inout_free(&inputs);
+    avfilter_inout_free(&outputs);
+    CheckAv("Parsing the RGBA filter graph", result);
+    CheckAv("Configuring the RGBA filter graph", avfilter_graph_config(graph_, nullptr));
+    graphColorSpace_ = frame->colorspace;
+    graphColorRange_ = frame->color_range;
+}
+
+AVFrame* FrameRing::ToRgba(const AVFrame* frame) {
+    if (graph_ == nullptr || graphColorSpace_ != frame->colorspace || graphColorRange_ != frame->color_range) {
+        BuildRgbaGraph(frame);
+    }
+    CheckAv("Sending a frame to the RGBA filter", av_buffersrc_add_frame_flags(graphSource_, const_cast<AVFrame*>(frame), AV_BUFFERSRC_FLAG_KEEP_REF));
+    AVFrame* converted = av_frame_alloc();
+    if (converted == nullptr) {
+        throw std::runtime_error("Cannot allocate an RGBA frame.");
+    }
+    int result = av_buffersink_get_frame(graphSink_, converted);
+    auto* frames = converted->hw_frames_ctx ? reinterpret_cast<AVHWFramesContext*>(converted->hw_frames_ctx->data) : nullptr;
+    if (result >= 0 && (converted->format != AV_PIX_FMT_CUDA || frames == nullptr || frames->sw_format != AV_PIX_FMT_RGBA)) {
+        result = AVERROR(EINVAL);
+    }
+    if (result < 0) {
+        av_frame_free(&converted);
+        CheckAv("Converting a frame to RGBA", result);
+    }
+    return converted;
 }
 
 void FrameRing::WaitForStream() {
@@ -262,6 +351,7 @@ void FrameRing::Upload(const AVFrame* frame, uint64_t sequence) {
     if (stream_ == nullptr || stuck_) {
         throw std::runtime_error("The frame ring is closed.");
     }
+    std::unique_ptr<AVFrame, FreeFrame> rgba(ToRgba(frame));
     Check(cuda_, "cuCtxPushCurrent", cuda_->cuCtxPushCurrent(context_));
     CUcontext popped;
     try {
@@ -270,27 +360,16 @@ void FrameRing::Upload(const AVFrame* frame, uint64_t sequence) {
             wait.params.fence.value = sequence - slots_;
             Check(cuda_, "cuWaitExternalSemaphoresAsync", cuda_->cuWaitExternalSemaphoresAsync(&consumed_, &wait, 1, stream_));
         }
-        CUdeviceptr slot = buffers_[sequence % slots_];
-        CUDA_MEMCPY2D luma{};
-        luma.srcMemoryType = CU_MEMORYTYPE_DEVICE;
-        luma.srcDevice = reinterpret_cast<CUdeviceptr>(frame->data[0]);
-        luma.srcPitch = frame->linesize[0];
-        luma.dstMemoryType = CU_MEMORYTYPE_DEVICE;
-        luma.dstDevice = slot;
-        luma.dstPitch = pitch_;
-        luma.WidthInBytes = width_;
-        luma.Height = height_;
-        Check(cuda_, "cuMemcpy2DAsync", cuda_->cuMemcpy2DAsync(&luma, stream_));
-        CUDA_MEMCPY2D chroma{};
-        chroma.srcMemoryType = CU_MEMORYTYPE_DEVICE;
-        chroma.srcDevice = reinterpret_cast<CUdeviceptr>(frame->data[1]);
-        chroma.srcPitch = frame->linesize[1];
-        chroma.dstMemoryType = CU_MEMORYTYPE_DEVICE;
-        chroma.dstDevice = slot + chromaOffset_;
-        chroma.dstPitch = pitch_;
-        chroma.WidthInBytes = (width_ + 1) / 2 * 2;
-        chroma.Height = (height_ + 1) / 2;
-        Check(cuda_, "cuMemcpy2DAsync", cuda_->cuMemcpy2DAsync(&chroma, stream_));
+        CUDA_MEMCPY2D copy{};
+        copy.srcMemoryType = CU_MEMORYTYPE_DEVICE;
+        copy.srcDevice = reinterpret_cast<CUdeviceptr>(rgba->data[0]);
+        copy.srcPitch = rgba->linesize[0];
+        copy.dstMemoryType = CU_MEMORYTYPE_DEVICE;
+        copy.dstDevice = buffers_[sequence % slots_];
+        copy.dstPitch = pitch_;
+        copy.WidthInBytes = width_ * kRgbaTexelSize;
+        copy.Height = height_;
+        Check(cuda_, "cuMemcpy2DAsync", cuda_->cuMemcpy2DAsync(&copy, stream_));
         WaitForStream();
     } catch (...) {
         cuda_->cuCtxPopCurrent(&popped);
