@@ -567,6 +567,92 @@ describe('FrameFusion', () => {
         nvidiaFrames.forEach((frame, i) => expect(frame.equals(softwareFrames[i])).toBe(true));
     });
 
+    it('decodes the same frames when NVIDIA decoders are reused between videos', async() => {
+        // Arrange
+        const videos = [
+            './test/samples/bbb-smaller.mp4',
+            './test/samples/count0To179.mp4',
+            './test/samples/bbb-smaller-faststart.mp4',
+            './test/samples/bbb-low-fps.mp4',
+            './test/samples/bbb-smaller.mp4',
+        ];
+        const decode = async(inputFileOrUrl: string, useNvidiaDecoderIfAvailable: boolean) => {
+            const extractor = await FFmpegExtractor.create({ inputFileOrUrl, useNvidiaDecoderIfAvailable });
+            const frames = [];
+            for (const time of [0, 1.5, 0.5]) {
+                const rgba = new Uint8ClampedArray(extractor.width * extractor.height * 4);
+                await extractor.getImageDataAtTime(time, rgba);
+                frames.push(Buffer.from(rgba.buffer));
+            }
+            await extractor.dispose();
+            return frames;
+        };
+        const softwareFrames = [];
+        for (const video of videos) {
+            softwareFrames.push(await decode(video, false));
+        }
+
+        // Act
+        const nvidiaFrames = [];
+        for (const video of videos) {
+            nvidiaFrames.push(await decode(video, true));
+        }
+
+        // Assert
+        nvidiaFrames.forEach((frames, i) => {
+            expect(frames.length).toBe(softwareFrames[i].length);
+            frames.forEach((frame, j) => expect(frame.equals(softwareFrames[i][j])).toBe(true));
+        });
+    });
+
+    it('decodes the same frames from videos opened side by side with reused NVIDIA decoders', async() => {
+        // Arrange
+        const videos = [
+            './test/samples/bbb-smaller.mp4',
+            './test/samples/bbb-low-fps.mp4',
+            './test/samples/bbb-smaller-faststart.mp4',
+        ];
+        const decodeSideBySide = async(useNvidiaDecoderIfAvailable: boolean) => {
+            const extractors = await Promise.all(videos.map(inputFileOrUrl => FFmpegExtractor.create({
+                inputFileOrUrl,
+                useNvidiaDecoderIfAvailable,
+            })));
+            const frames = await Promise.all(extractors.map(async extractor => {
+                const rgba = new Uint8ClampedArray(extractor.width * extractor.height * 4);
+                await extractor.getImageDataAtTime(2, rgba);
+                return Buffer.from(rgba.buffer);
+            }));
+            await Promise.all(extractors.map(extractor => extractor.dispose()));
+            return frames;
+        };
+        const softwareFrames = await decodeSideBySide(false);
+        await decodeSideBySide(true);
+
+        // Act
+        const nvidiaFrames = await decodeSideBySide(true);
+
+        // Assert
+        nvidiaFrames.forEach((frame, i) => expect(frame.equals(softwareFrames[i])).toBe(true));
+    });
+
+    it('ignores keep_decoders for decoders that cannot keep themselves', async() => {
+        // Arrange
+        const demuxer = await native.demuxer(`file:${TEST_VIDEO_COUNT_0_TO_179}`);
+        const streamIndex = demuxer.streams.findIndex(stream => stream.codecpar.codec_type === 'video');
+        const decoder = native.decoder({ demuxer, stream_index: streamIndex, keep_decoders: 2 });
+
+        // Act
+        const { frames } = await decoder.decode(await demuxer.read());
+
+        // Assert
+        expect(Array.isArray(frames)).toBe(true);
+
+        // Cleanup
+        frames.forEach(frame => frame.release());
+        await decoder.close();
+        demuxer.forceClose();
+    });
+
     it.each([
         ['./test/samples/bbb-smaller.mp4', 'yuv420p'],
         ['./test/samples/vp8-webm-with-alpha.webm', 'yuva420p'],

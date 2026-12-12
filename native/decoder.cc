@@ -6,6 +6,10 @@
 #include "demuxer.h"
 #include "media.h"
 
+#ifdef __linux__
+extern "C" void ff_cuvid_release_kept_decoders(void) __attribute__((weak));
+#endif
+
 namespace framefusion {
 
 namespace {
@@ -219,6 +223,14 @@ Napi::Value PrepareCudaDevice(const Napi::CallbackInfo& info) {
     return (new PrepareCudaDeviceWorker(env))->Start();
 }
 
+void ReleaseKeptDecoders() {
+#ifdef __linux__
+    if (ff_cuvid_release_kept_decoders != nullptr) {
+        ff_cuvid_release_kept_decoders();
+    }
+#endif
+}
+
 Napi::Value Decoder::Create(const Napi::CallbackInfo& info) {
     Napi::Env env = info.Env();
     if (info.Length() != 1) {
@@ -279,6 +291,10 @@ Napi::Value Decoder::Create(const Napi::CallbackInfo& info) {
             decoder->hw_device_ctx = av_buffer_ref(device);
             if (!options.Get("hardware_frames").ToBoolean()) {
                 decoder->get_format = FirstSoftwarePixelFormat;
+            }
+            Napi::Value keep = options.Get("keep_decoders");
+            if (keep.IsNumber() && codec->priv_class != nullptr) {
+                av_opt_set_int(decoder->priv_data, "keep_decoders", keep.As<Napi::Number>().Int64Value(), 0);
             }
         }
     }

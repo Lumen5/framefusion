@@ -64,6 +64,7 @@ export type DecoderOptions = {
     pix_fmt?: string | null;
     thread_count?: number;
     hardware_frames?: boolean;
+    keep_decoders?: number;
 } & ({ name: string; } | { demuxer: Demuxer; stream_index: number; name?: string; });
 
 export interface FilterInputParams {
@@ -102,6 +103,7 @@ export interface FrameRingOptions {
     socket: string;
     width: number;
     height: number;
+    keep?: number;
 }
 
 export interface FrameRing {
@@ -114,6 +116,7 @@ interface NativeBinding {
     decoder(options: DecoderOptions): Decoder;
     filterer(options: FiltererOptions): Promise<Filterer>;
     prepareCudaDevice(): Promise<boolean>;
+    releaseGpuResources(): void;
     frameRing?(options: FrameRingOptions): FrameRing;
 }
 

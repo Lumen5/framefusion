@@ -10,6 +10,22 @@
 
 namespace framefusion {
 
+namespace {
+
+void ReleaseKeptGpuResources() {
+#ifdef __linux__
+    FrameRing::ReleaseIdle();
+#endif
+    ReleaseKeptDecoders();
+}
+
+Napi::Value ReleaseGpuResources(const Napi::CallbackInfo& info) {
+    ReleaseKeptGpuResources();
+    return info.Env().Undefined();
+}
+
+}  // namespace
+
 Napi::Object Init(Napi::Env env, Napi::Object exports) {
     auto* data = new AddonData();
     data->packet = Napi::Persistent(Packet::Init(env));
@@ -21,11 +37,13 @@ Napi::Object Init(Napi::Env env, Napi::Object exports) {
     data->frameRing = Napi::Persistent(FrameRing::Init(env));
 #endif
     env.SetInstanceData(data);
+    env.AddCleanupHook(ReleaseKeptGpuResources);
 
     exports.Set("demuxer", Napi::Function::New(env, Demuxer::Open, "demuxer"));
     exports.Set("decoder", Napi::Function::New(env, Decoder::Create, "decoder"));
     exports.Set("prepareCudaDevice", Napi::Function::New(env, PrepareCudaDevice, "prepareCudaDevice"));
     exports.Set("filterer", Napi::Function::New(env, Filterer::Create, "filterer"));
+    exports.Set("releaseGpuResources", Napi::Function::New(env, ReleaseGpuResources, "releaseGpuResources"));
 #ifdef __linux__
     exports.Set("frameRing", Napi::Function::New(env, FrameRing::Connect, "frameRing"));
 #endif
