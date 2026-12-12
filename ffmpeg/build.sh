@@ -76,6 +76,8 @@ case "$(uname -s)" in
             --enable-v4l2-m2m
             --enable-ffnvcodec
             --enable-cuvid
+            --enable-cuda-llvm
+            --nvccflags="--cuda-gpu-arch=sm_60 -O2"
             --extra-ldflags="-fPIC -Wl,--Bsymbolic -Wl,--allow-multiple-definition"
         )
         ;;

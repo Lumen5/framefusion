@@ -8,7 +8,7 @@ import type {
     Stream
 } from '../native';
 import native from '../native';
-import type { CpuFrame, GpuFrame, ImageData } from '../types';
+import type { CpuFrame, GpuFrame, GpuFrameFormat, ImageData } from '../types';
 import { BaseExtractor } from '../BaseExtractor';
 import type { Extractor, ExtractorArgs, InterpolateMode } from '../../framefusion';
 import { DownloadVideoURL } from '../DownloadVideoURL';
@@ -213,6 +213,7 @@ export class FFmpegExtractor extends BaseExtractor implements Extractor {
     #filterer: Filterer = null;
 
     #frameRing: FrameRing | null = null;
+    #gpuFrameFormat: GpuFrameFormat = 'nv12';
 
     /**
      * This is where we store filtered frames from each previously processed packet.
@@ -292,6 +293,7 @@ export class FFmpegExtractor extends BaseExtractor implements Extractor {
         outputPixelFormat = 'rgba',
         useNvidiaDecoderIfAvailable = false,
         frameUploadSocket,
+        gpuFrameFormat = 'nv12',
     }: ExtractorArgs): Promise<void> {
         this.#threadCount = threadCount;
         VERBOSE && console.log('inputFileOrUrl before pre-processing: ', inputFileOrUrl);
@@ -323,7 +325,8 @@ export class FFmpegExtractor extends BaseExtractor implements Extractor {
             : stream.codecpar.format;
         if (frameUploadSocket && this.#nvidiaDecoderName && decoderPixelFormat === 'nv12' && native.frameRing) {
             try {
-                this.#frameRing = native.frameRing({ socket: frameUploadSocket, width: this.width, height: this.height });
+                this.#frameRing = native.frameRing({ socket: frameUploadSocket, width: this.width, height: this.height, format: gpuFrameFormat });
+                this.#gpuFrameFormat = gpuFrameFormat;
                 return;
             }
             catch (e) {
@@ -403,7 +406,7 @@ export class FFmpegExtractor extends BaseExtractor implements Extractor {
         return {
             memory: 'gpu',
             handle: await this.#frameRing.upload(frame),
-            format: 'nv12',
+            format: this.#gpuFrameFormat,
             ...description,
         };
     }

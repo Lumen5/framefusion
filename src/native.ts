@@ -102,6 +102,7 @@ export interface FrameRingOptions {
     socket: string;
     width: number;
     height: number;
+    format?: 'nv12' | 'rgba';
 }
 
 export interface FrameRing {

@@ -1,4 +1,4 @@
-import type { CpuFrame, GpuFrame, ImageData } from './src/types';
+import type { CpuFrame, GpuFrame, GpuFrameFormat, ImageData } from './src/types';
 import { FFmpegExtractor } from './src/backends/ffmpeg.js';
 import { CachedVideoDownloader } from './src/cachedVideoDownloader';
 
@@ -22,6 +22,7 @@ export type ExtractorArgs = {
     outputPixelFormat?: OutputPixelFormat;
     useNvidiaDecoderIfAvailable?: boolean;
     frameUploadSocket?: string;
+    gpuFrameFormat?: GpuFrameFormat;
     // ffmpeg:    https://ffmpeg.org/doxygen/trunk/pixfmt_8h.html#a9a8e335cf3be472042bc9f0cf80cd4c5
     // gstreamer: https://gstreamer.freedesktop.org/documentation/video/video-format.html?gi-language=c#GstVideoFormat
 };
