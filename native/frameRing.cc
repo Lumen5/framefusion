@@ -9,6 +9,7 @@
 #include <chrono>
 #include <thread>
 #include <iterator>
+#include <memory>
 #include <cstring>
 #include <stdexcept>
 
@@ -25,10 +26,14 @@ namespace {
 
 constexpr uint32_t kSequenceSpan = 16;
 constexpr uint32_t kHeaderValues = 6;
-constexpr uint32_t kNv12Ring = 0;
-constexpr uint32_t kRgbaRing = 1;
 constexpr uint32_t kRgbaTexelSize = 4;
 constexpr const char* kRgbaFilter = "scale_cuda=format=rgba";
+
+struct FreeFrame {
+    void operator()(AVFrame* frame) const {
+        av_frame_free(&frame);
+    }
+};
 
 void CheckAv(const char* what, int result) {
     if (result < 0) {
@@ -136,13 +141,6 @@ FrameRing::FrameRing(const Napi::CallbackInfo& info) : Napi::ObjectWrap<FrameRin
     std::string path = options.Get("socket").As<Napi::String>().Utf8Value();
     width_ = options.Get("width").As<Napi::Number>().Uint32Value();
     height_ = options.Get("height").As<Napi::Number>().Uint32Value();
-    if (options.Has("format") && !options.Get("format").IsUndefined()) {
-        std::string format = options.Get("format").As<Napi::String>().Utf8Value();
-        if (format != "nv12" && format != "rgba") {
-            throw Napi::Error::New(env, "frameRing format must be nv12 or rgba.");
-        }
-        rgba_ = format == "rgba";
-    }
 
     AddonData* data = GetAddonData(env);
     if (data->cudaDevice == nullptr && av_hwdevice_ctx_create(&data->cudaDevice, AV_HWDEVICE_TYPE_CUDA, nullptr, nullptr, 0) < 0) {
@@ -160,7 +158,7 @@ FrameRing::FrameRing(const Napi::CallbackInfo& info) : Napi::ObjectWrap<FrameRin
             throw std::runtime_error("Cannot load the CUDA driver.");
         }
         socket_ = ConnectSocket(path);
-        uint32_t extent[3] = {width_, height_, rgba_ ? kRgbaRing : kNv12Ring};
+        uint32_t extent[2] = {width_, height_};
         if (socket_ < 0 || send(socket_, extent, sizeof(extent), MSG_NOSIGNAL) != ssize_t(sizeof(extent))) {
             throw std::runtime_error("Cannot connect to the frame upload layer at " + path + ".");
         }
@@ -174,7 +172,6 @@ FrameRing::FrameRing(const Napi::CallbackInfo& info) : Napi::ObjectWrap<FrameRin
         id_ = header[0];
         slots_ = header[1];
         pitch_ = header[4];
-        chromaOffset_ = header[5];
         Check(cuda_, "cuCtxPushCurrent", cuda_->cuCtxPushCurrent(context_));
         CUcontext popped;
         try {
@@ -354,6 +351,7 @@ void FrameRing::Upload(const AVFrame* frame, uint64_t sequence) {
     if (stream_ == nullptr || stuck_) {
         throw std::runtime_error("The frame ring is closed.");
     }
+    std::unique_ptr<AVFrame, FreeFrame> rgba(ToRgba(frame));
     Check(cuda_, "cuCtxPushCurrent", cuda_->cuCtxPushCurrent(context_));
     CUcontext popped;
     try {
@@ -362,52 +360,16 @@ void FrameRing::Upload(const AVFrame* frame, uint64_t sequence) {
             wait.params.fence.value = sequence - slots_;
             Check(cuda_, "cuWaitExternalSemaphoresAsync", cuda_->cuWaitExternalSemaphoresAsync(&consumed_, &wait, 1, stream_));
         }
-        CUdeviceptr slot = buffers_[sequence % slots_];
-        if (rgba_) {
-            AVFrame* converted = ToRgba(frame);
-            CUDA_MEMCPY2D rgba{};
-            rgba.srcMemoryType = CU_MEMORYTYPE_DEVICE;
-            rgba.srcDevice = reinterpret_cast<CUdeviceptr>(converted->data[0]);
-            rgba.srcPitch = converted->linesize[0];
-            rgba.dstMemoryType = CU_MEMORYTYPE_DEVICE;
-            rgba.dstDevice = slot;
-            rgba.dstPitch = pitch_;
-            rgba.WidthInBytes = width_ * kRgbaTexelSize;
-            rgba.Height = height_;
-            CUresult copied = cuda_->cuMemcpy2DAsync(&rgba, stream_);
-            if (copied == CUDA_SUCCESS) {
-                try {
-                    WaitForStream();
-                } catch (...) {
-                    av_frame_free(&converted);
-                    throw;
-                }
-            }
-            av_frame_free(&converted);
-            Check(cuda_, "cuMemcpy2DAsync", copied);
-            cuda_->cuCtxPopCurrent(&popped);
-            return;
-        }
-        CUDA_MEMCPY2D luma{};
-        luma.srcMemoryType = CU_MEMORYTYPE_DEVICE;
-        luma.srcDevice = reinterpret_cast<CUdeviceptr>(frame->data[0]);
-        luma.srcPitch = frame->linesize[0];
-        luma.dstMemoryType = CU_MEMORYTYPE_DEVICE;
-        luma.dstDevice = slot;
-        luma.dstPitch = pitch_;
-        luma.WidthInBytes = width_;
-        luma.Height = height_;
-        Check(cuda_, "cuMemcpy2DAsync", cuda_->cuMemcpy2DAsync(&luma, stream_));
-        CUDA_MEMCPY2D chroma{};
-        chroma.srcMemoryType = CU_MEMORYTYPE_DEVICE;
-        chroma.srcDevice = reinterpret_cast<CUdeviceptr>(frame->data[1]);
-        chroma.srcPitch = frame->linesize[1];
-        chroma.dstMemoryType = CU_MEMORYTYPE_DEVICE;
-        chroma.dstDevice = slot + chromaOffset_;
-        chroma.dstPitch = pitch_;
-        chroma.WidthInBytes = (width_ + 1) / 2 * 2;
-        chroma.Height = (height_ + 1) / 2;
-        Check(cuda_, "cuMemcpy2DAsync", cuda_->cuMemcpy2DAsync(&chroma, stream_));
+        CUDA_MEMCPY2D copy{};
+        copy.srcMemoryType = CU_MEMORYTYPE_DEVICE;
+        copy.srcDevice = reinterpret_cast<CUdeviceptr>(rgba->data[0]);
+        copy.srcPitch = rgba->linesize[0];
+        copy.dstMemoryType = CU_MEMORYTYPE_DEVICE;
+        copy.dstDevice = buffers_[sequence % slots_];
+        copy.dstPitch = pitch_;
+        copy.WidthInBytes = width_ * kRgbaTexelSize;
+        copy.Height = height_;
+        Check(cuda_, "cuMemcpy2DAsync", cuda_->cuMemcpy2DAsync(&copy, stream_));
         WaitForStream();
     } catch (...) {
         cuda_->cuCtxPopCurrent(&popped);

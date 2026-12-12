@@ -37,7 +37,6 @@ private:
     int socket_ = -1;
     uint32_t width_ = 0;
     uint32_t height_ = 0;
-    bool rgba_ = false;
     AVFilterGraph* graph_ = nullptr;
     AVFilterContext* graphSource_ = nullptr;
     AVFilterContext* graphSink_ = nullptr;
@@ -46,7 +45,6 @@ private:
     uint64_t id_ = 0;
     uint64_t slots_ = 0;
     uint64_t pitch_ = 0;
-    uint64_t chromaOffset_ = 0;
     uint64_t sequence_ = 0;
     bool stuck_ = false;
     CUexternalMemory memories_[kMaxSlots] = {};

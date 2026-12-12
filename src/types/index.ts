@@ -28,7 +28,7 @@ export type CpuFrame = Frame & {
     memory: 'cpu';
 };
 
-export type GpuFrameFormat = 'nv12' | 'rgba';
+export type GpuFrameFormat = 'rgba';
 
 export type GpuFrame = {
     memory: 'gpu';
