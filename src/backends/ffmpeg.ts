@@ -42,6 +42,27 @@ const NVIDIA_DECODER_PIXEL_FORMATS: Record<string, string> = {
 
 const nvidiaDecoderProbes = new Map<string, Promise<string | null>>();
 
+export type GpuResourceReuse = {
+    decoders: number;
+    frameRings: number;
+};
+
+const gpuResourceReuse: GpuResourceReuse = {
+    decoders: 2,
+    frameRings: 2,
+};
+
+export const configureGpuResourceReuse = (reuse: Partial<GpuResourceReuse>): void => {
+    Object.assign(gpuResourceReuse, reuse);
+    if (gpuResourceReuse.decoders === 0 || gpuResourceReuse.frameRings === 0) {
+        native.releaseGpuResources();
+    }
+};
+
+export const releaseGpuResources = (): void => {
+    native.releaseGpuResources();
+};
+
 const openNvidiaDecoder = (demuxer: Demuxer, streamIndex: number): Promise<string | null> => {
     const { name, format } = demuxer.streams[streamIndex].codecpar;
     const decoderName = NVIDIA_DECODERS[name];
@@ -98,6 +119,7 @@ const createDecoder = ({
             stream_index: streamIndex,
             name: nvidiaDecoderName,
             hardware_frames: hardwareFrames,
+            keep_decoders: gpuResourceReuse.decoders,
         });
     }
 
@@ -323,7 +345,12 @@ export class FFmpegExtractor extends BaseExtractor implements Extractor {
             : stream.codecpar.format;
         if (frameUploadSocket && this.#nvidiaDecoderName && decoderPixelFormat === 'nv12' && native.frameRing) {
             try {
-                this.#frameRing = native.frameRing({ socket: frameUploadSocket, width: this.width, height: this.height });
+                this.#frameRing = native.frameRing({
+                    socket: frameUploadSocket,
+                    width: this.width,
+                    height: this.height,
+                    keep: gpuResourceReuse.frameRings,
+                });
                 return;
             }
             catch (e) {

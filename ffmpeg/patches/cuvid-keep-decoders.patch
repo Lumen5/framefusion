@@ -1,0 +1,213 @@
+--- a/libavcodec/cuviddec.c
++++ b/libavcodec/cuviddec.c
+@@ -35,6 +35,7 @@
+ #include "libavutil/mem.h"
+ #include "libavutil/opt.h"
+ #include "libavutil/pixdesc.h"
++#include "libavutil/thread.h"
+ 
+ #include "avcodec.h"
+ #include "bsf.h"
+@@ -123,6 +124,9 @@
+     int zero_copy;
+     int opaque_output;
+     CUstream cuda_stream;
++    int keep_decoders;
++    int closing;
++    CUVIDDECODECREATEINFO decoder_info;
+ #ifdef NVDEC_HAVE_OPAQUE_OUTPUT_SUPPORT
+     CUarray *cuarray_surfaces;
+     int cuarray_num_surfaces;
+@@ -265,7 +269,141 @@
+ }
+ 
+ #endif
++
++#define CUVID_MAX_KEPT_DECODERS 16
++
++typedef struct CuvidKeptDecoder {
++    CUVIDDECODECREATEINFO info;
++    CUvideodecoder cudecoder;
++    AVBufferRef *hwdevice;
++    AVBufferRef *hwframe;
++} CuvidKeptDecoder;
++
++static AVMutex cuvid_kept_lock = AV_MUTEX_INITIALIZER;
++static CuvidKeptDecoder cuvid_kept[CUVID_MAX_KEPT_DECODERS];
++static int cuvid_kept_count;
++
++static void cuvid_destroy_kept_decoder(CuvidKeptDecoder *kept, CuvidFunctions *cvdl)
++{
++    AVHWDeviceContext *device_ctx = (AVHWDeviceContext *)kept->hwdevice->data;
++    AVCUDADeviceContext *device_hwctx = device_ctx->hwctx;
++    CudaFunctions *cudl = device_hwctx->internal->cuda_dl;
++    CUcontext dummy;
++
++    if (cvdl && cudl->cuCtxPushCurrent(device_hwctx->cuda_ctx) == CUDA_SUCCESS) {
++        cvdl->cuvidDestroyDecoder(kept->cudecoder);
++        cudl->cuCtxPopCurrent(&dummy);
++    }
++    av_buffer_unref(&kept->hwframe);
++    av_buffer_unref(&kept->hwdevice);
++}
++
++static int cuvid_keep_decoder(AVCodecContext *avctx)
++{
++    CuvidContext *ctx = avctx->priv_data;
++    CuvidKeptDecoder kept = { 0 }, evicted = { 0 };
++    AVHWFramesContext *frames = ctx->hwframe ? (AVHWFramesContext *)ctx->hwframe->data : NULL;
++    int keep = FFMIN(ctx->keep_decoders, CUVID_MAX_KEPT_DECODERS);
++
++    if (keep <= 0 || !ctx->cudecoder || ctx->opaque_output)
++        return 0;
++
++    kept.hwdevice = av_buffer_ref(ctx->hwdevice);
++    if (!kept.hwdevice)
++        return 0;
++    memcpy(&kept.info, &ctx->decoder_info, sizeof(kept.info));
++    kept.cudecoder = ctx->cudecoder;
++    if (ctx->closing && !avctx->hw_frames_ctx && frames && frames->pool) {
++        kept.hwframe = ctx->hwframe;
++        ctx->hwframe = NULL;
++    }
++
++    ff_mutex_lock(&cuvid_kept_lock);
++    if (cuvid_kept_count >= keep) {
++        evicted = cuvid_kept[0];
++        cuvid_kept_count--;
++        memmove(cuvid_kept, cuvid_kept + 1, cuvid_kept_count * sizeof(*cuvid_kept));
++    }
++    cuvid_kept[cuvid_kept_count++] = kept;
++    ff_mutex_unlock(&cuvid_kept_lock);
++
++    if (evicted.cudecoder)
++        cuvid_destroy_kept_decoder(&evicted, ctx->cvdl);
++    return 1;
++}
++
++static int cuvid_take_kept_decoder(AVCodecContext *avctx, const CUVIDDECODECREATEINFO *info,
++                                   enum AVPixelFormat hw_format)
++{
++    CuvidContext *ctx = avctx->priv_data;
++    AVHWDeviceContext *device_ctx = (AVHWDeviceContext *)ctx->hwdevice->data;
++    AVCUDADeviceContext *device_hwctx = device_ctx->hwctx;
++    AVHWFramesContext *current = (AVHWFramesContext *)ctx->hwframe->data;
++    CuvidKeptDecoder kept = { 0 };
++
++    if (ctx->keep_decoders <= 0 || ctx->opaque_output)
++        return 0;
++
++    ff_mutex_lock(&cuvid_kept_lock);
++    for (int i = 0; i < cuvid_kept_count; i++) {
++        AVHWDeviceContext *kept_device = (AVHWDeviceContext *)cuvid_kept[i].hwdevice->data;
++        AVCUDADeviceContext *kept_hwctx = kept_device->hwctx;
++        if (kept_hwctx->cuda_ctx == device_hwctx->cuda_ctx &&
++            !memcmp(&cuvid_kept[i].info, info, sizeof(*info))) {
++            kept = cuvid_kept[i];
++            cuvid_kept_count--;
++            memmove(cuvid_kept + i, cuvid_kept + i + 1, (cuvid_kept_count - i) * sizeof(*cuvid_kept));
++            break;
++        }
++    }
++    ff_mutex_unlock(&cuvid_kept_lock);
++
++    if (!kept.cudecoder)
++        return 0;
++
++    ctx->cudecoder = kept.cudecoder;
++    memcpy(&ctx->decoder_info, info, sizeof(*info));
++    if (kept.hwframe) {
++        AVHWFramesContext *frames = (AVHWFramesContext *)kept.hwframe->data;
++        if (!avctx->hw_frames_ctx && !current->pool &&
++            frames->device_ref->data == ctx->hwdevice->data &&
++            frames->format == hw_format &&
++            frames->sw_format == avctx->sw_pix_fmt &&
++            frames->width == avctx->width &&
++            frames->height == avctx->height) {
++            av_buffer_unref(&ctx->hwframe);
++            ctx->hwframe = kept.hwframe;
++            kept.hwframe = NULL;
++        }
++    }
++    av_buffer_unref(&kept.hwframe);
++    av_buffer_unref(&kept.hwdevice);
++    return 1;
++}
++
++void ff_cuvid_release_kept_decoders(void);
+ 
++void ff_cuvid_release_kept_decoders(void)
++{
++    CuvidKeptDecoder kept[CUVID_MAX_KEPT_DECODERS];
++    CuvidFunctions *cvdl = NULL;
++    int count;
++
++    ff_mutex_lock(&cuvid_kept_lock);
++    count = cuvid_kept_count;
++    memcpy(kept, cuvid_kept, count * sizeof(*kept));
++    cuvid_kept_count = 0;
++    ff_mutex_unlock(&cuvid_kept_lock);
++
++    if (!count)
++        return;
++    if (cuvid_load_functions(&cvdl, NULL) < 0)
++        cvdl = NULL;
++    for (int i = 0; i < count; i++)
++        cuvid_destroy_kept_decoder(&kept[i], cvdl);
++    cuvid_free_functions(&cvdl);
++}
++
+ static int cuvid_destroy_decoder(AVCodecContext *avctx)
+ {
+     CuvidContext *ctx = avctx->priv_data;
+@@ -278,7 +416,7 @@
+         ctx->decoder_cleanup->cuarray_num_surfaces = ctx->cuarray_num_surfaces;
+         ctx->decoder_cleanup = NULL;
+     } else {
+-        if (ctx->cudecoder)
++        if (ctx->cudecoder && !cuvid_keep_decoder(avctx))
+             ret = CHECK_CU(ctx->cvdl->cuvidDestroyDecoder(ctx->cudecoder));
+         for (int i = 0; i < ctx->cuarray_num_surfaces; i++)
+             CHECK_CU(ctx->cudl->cuArrayDestroy(ctx->cuarray_surfaces[i]));
+@@ -289,7 +427,7 @@
+     av_buffer_unref(&ctx->surface_in_use_ref);
+     ctx->surface_in_use = NULL;
+ #else
+-    if (ctx->cudecoder)
++    if (ctx->cudecoder && !cuvid_keep_decoder(avctx))
+         ret = CHECK_CU(ctx->cvdl->cuvidDestroyDecoder(ctx->cudecoder));
+ #endif
+     ctx->cudecoder = NULL;
+@@ -624,9 +762,13 @@
+     cuinfo.bitDepthMinus8 = format->bit_depth_luma_minus8;
+     cuinfo.DeinterlaceMode = ctx->deint_mode_current;
+ 
+-    ctx->internal_error = CHECK_CU(ctx->cvdl->cuvidCreateDecoder(&ctx->cudecoder, &cuinfo));
+-    if (ctx->internal_error < 0)
+-        return 0;
++    if (!cuvid_take_kept_decoder(avctx, &cuinfo, internal_hw_format)) {
++        ctx->internal_error = CHECK_CU(ctx->cvdl->cuvidCreateDecoder(&ctx->cudecoder, &cuinfo));
++        if (ctx->internal_error < 0)
++            return 0;
++        memcpy(&ctx->decoder_info, &cuinfo, sizeof(cuinfo));
++    }
++    hwframe_ctx = (AVHWFramesContext*)ctx->hwframe->data;
+ 
+ #ifdef NVDEC_HAVE_OPAQUE_OUTPUT_SUPPORT
+     if (ctx->opaque_output) {
+@@ -1265,6 +1407,7 @@
+ 
+         if (ctx->cuparser)
+             ctx->cvdl->cuvidDestroyVideoParser(ctx->cuparser);
++        ctx->closing = 1;
+         cuvid_destroy_decoder(avctx);
+ 
+         ctx->cudl->cuCtxPopCurrent(&dummy);
+@@ -1758,6 +1901,7 @@
+     { "drop_second_field", "Drop second field when deinterlacing", OFFSET(drop_second_field), AV_OPT_TYPE_BOOL, { .i64 = 0 }, 0, 1, VD },
+     { "crop",     "Crop (top)x(bottom)x(left)x(right)", OFFSET(crop_expr), AV_OPT_TYPE_STRING, { .str = NULL }, 0, 0, VD },
+     { "resize",   "Resize (width)x(height)", OFFSET(resize_expr), AV_OPT_TYPE_STRING, { .str = NULL }, 0, 0, VD },
++    { "keep_decoders", "Keep up to this many closed decoders for decoders with the same parameters", OFFSET(keep_decoders), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, CUVID_MAX_KEPT_DECODERS, VD },
+     { "output_format", "Hardware output format", OFFSET(output_format), AV_OPT_TYPE_INT, { .i64 = AV_PIX_FMT_NONE }, AV_PIX_FMT_NONE, INT_MAX, VD, .unit = "output_format" },
+     { "auto",    "Honor the application output format selection", 0, AV_OPT_TYPE_CONST, { .i64 = AV_PIX_FMT_NONE }, 0, 0, VD, .unit = "output_format" },
+     { "cuda",    "CUDA pitch-linear output",          0, AV_OPT_TYPE_CONST, { .i64 = AV_PIX_FMT_CUDA },    0, 0, VD, .unit = "output_format" },

@@ -1,5 +1,5 @@
 import type { CpuFrame, GpuFrame, ImageData } from './src/types';
-import { FFmpegExtractor } from './src/backends/ffmpeg.js';
+import { FFmpegExtractor, configureGpuResourceReuse, releaseGpuResources } from './src/backends/ffmpeg.js';
 import { CachedVideoDownloader } from './src/cachedVideoDownloader';
 
 export type Frame = {
@@ -88,4 +88,5 @@ export function prepareNvidiaDecoding(): Promise<boolean> {
 }
 
 export type { CpuFrame, GpuFrame, GpuFrameFormat } from './src/types';
-export { CachedVideoDownloader };
+export type { GpuResourceReuse } from './src/backends/ffmpeg.js';
+export { CachedVideoDownloader, configureGpuResourceReuse, releaseGpuResources };

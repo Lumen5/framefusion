@@ -1,6 +1,8 @@
 #pragma once
 
+#include <memory>
 #include <mutex>
+#include <string>
 
 #include "common.h"
 
@@ -8,10 +10,13 @@
 
 namespace framefusion {
 
+class RingResources;
+
 class FrameRing : public Napi::ObjectWrap<FrameRing> {
 public:
     static Napi::Function Init(Napi::Env env);
     static Napi::Value Connect(const Napi::CallbackInfo& info);
+    static void ReleaseIdle();
 
     explicit FrameRing(const Napi::CallbackInfo& info);
     ~FrameRing() override;
@@ -20,36 +25,15 @@ public:
     uint32_t Code(uint64_t sequence) const;
 
 private:
-    static constexpr uint32_t kMaxSlots = 8;
-
     Napi::Value UploadFrame(const Napi::CallbackInfo& info);
     Napi::Value Close(const Napi::CallbackInfo& info);
-    void Release();
-    void WaitForStream();
-    AVFrame* ToRgba(const AVFrame* frame);
-    void BuildRgbaGraph(const AVFrame* frame);
 
     std::mutex lock_;
-    CudaFunctions* cuda_ = nullptr;
-    AVBufferRef* device_ = nullptr;
-    CUcontext context_ = nullptr;
-    CUstream stream_ = nullptr;
-    int socket_ = -1;
+    std::unique_ptr<RingResources> ring_;
+    uint32_t keep_ = 0;
     uint32_t width_ = 0;
     uint32_t height_ = 0;
-    AVFilterGraph* graph_ = nullptr;
-    AVFilterContext* graphSource_ = nullptr;
-    AVFilterContext* graphSink_ = nullptr;
-    AVColorSpace graphColorSpace_ = AVCOL_SPC_UNSPECIFIED;
-    AVColorRange graphColorRange_ = AVCOL_RANGE_UNSPECIFIED;
     uint64_t id_ = 0;
-    uint64_t slots_ = 0;
-    uint64_t pitch_ = 0;
-    uint64_t sequence_ = 0;
-    bool stuck_ = false;
-    CUexternalMemory memories_[kMaxSlots] = {};
-    CUdeviceptr buffers_[kMaxSlots] = {};
-    CUexternalSemaphore consumed_ = nullptr;
 };
 
 }  // namespace framefusion
