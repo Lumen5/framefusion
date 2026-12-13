@@ -1,0 +1,70 @@
+--- a/libavformat/tls.h
++++ b/libavformat/tls.h
+@@ -56,6 +56,7 @@
+ typedef struct TLSShared {
+     const AVClass *class;
+     char *ca_file;
++    char *ca_buf;
+     int verify;
+     char *cert_file;
+     char *key_file;
+@@ -106,6 +107,7 @@
+     {"mtu", "Maximum Transmission Unit", offsetof(pstruct, options_field . mtu), AV_OPT_TYPE_INT,  { .i64 = 0 }, 0, INT_MAX, .flags = TLS_OPTFL}, \
+     {"cert_pem",   "Certificate PEM string",              offsetof(pstruct, options_field . cert_buf),  AV_OPT_TYPE_STRING, .flags = TLS_OPTFL }, \
+     {"key_pem",    "Private key PEM string",              offsetof(pstruct, options_field . key_buf),   AV_OPT_TYPE_STRING, .flags = TLS_OPTFL }, \
++    {"ca_pem",     "Certificate Authority PEM string",    offsetof(pstruct, options_field . ca_buf),    AV_OPT_TYPE_STRING, .flags = TLS_OPTFL }, \
+     FF_TLS_CLIENT_OPTIONS(pstruct, options_field)
+ 
+ int ff_tls_parse_host(TLSShared *s, char *hostname, int hostname_size, int *port_ptr, const char *uri);
+--- a/libavformat/tls_openssl.c
++++ b/libavformat/tls_openssl.c
+@@ -701,7 +701,36 @@
+         c->tls_shared.udp->flags &= ~AVIO_FLAG_NONBLOCK;
+     return ret;
+ }
++
++static int openssl_load_ca_pem(URLContext *h, const char *pem)
++{
++    TLSContext *c = h->priv_data;
++    X509_STORE *store = SSL_CTX_get_cert_store(c->ctx);
++    STACK_OF(X509_INFO) *infos;
++    BIO *mem = BIO_new_mem_buf(pem, -1);
++    int loaded = 0;
+ 
++    if (!mem)
++        return AVERROR(ENOMEM);
++    infos = PEM_X509_INFO_read_bio(mem, NULL, NULL, NULL);
++    BIO_free(mem);
++    if (!infos) {
++        av_log(h, AV_LOG_ERROR, "Unable to parse ca_pem: %s\n", openssl_get_error(c));
++        return AVERROR(EINVAL);
++    }
++    for (int i = 0; i < sk_X509_INFO_num(infos); i++) {
++        X509_INFO *info = sk_X509_INFO_value(infos, i);
++        if (info->x509 && X509_STORE_add_cert(store, info->x509))
++            loaded++;
++    }
++    sk_X509_INFO_pop_free(infos, X509_INFO_free);
++    if (!loaded) {
++        av_log(h, AV_LOG_ERROR, "No certificates found in ca_pem\n");
++        return AVERROR(EINVAL);
++    }
++    return 0;
++}
++
+ static av_cold int openssl_init_ca_key_cert(URLContext *h)
+ {
+     int ret;
+@@ -710,7 +739,11 @@
+     EVP_PKEY *pkey = NULL;
+     X509 *cert = NULL;
+     /* setup ca, private key, certificate */
+-    if (s->ca_file) {
++    if (s->ca_buf) {
++        ret = openssl_load_ca_pem(h, s->ca_buf);
++        if (ret < 0)
++            goto fail;
++    } else if (s->ca_file) {
+         if (!SSL_CTX_load_verify_locations(c->ctx, s->ca_file, NULL))
+             av_log(h, AV_LOG_ERROR, "SSL_CTX_load_verify_locations %s\n", openssl_get_error(c));
+     } else {

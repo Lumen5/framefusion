@@ -1,6 +1,8 @@
 #include "demuxer.h"
 
 #include <cstdio>
+#include <utility>
+#include <vector>
 
 #include "media.h"
 
@@ -8,9 +10,12 @@ namespace framefusion {
 
 namespace {
 
+using FormatOptions = std::vector<std::pair<std::string, std::string>>;
+
 class OpenWorker : public PromiseWorker {
 public:
-    OpenWorker(Napi::Env env, std::string url) : PromiseWorker(env), url_(std::move(url)) {}
+    OpenWorker(Napi::Env env, std::string url, FormatOptions options)
+        : PromiseWorker(env), url_(std::move(url)), options_(std::move(options)) {}
 
     ~OpenWorker() override {
         avformat_close_input(&format_);
@@ -23,7 +28,13 @@ protected:
             SetError(AvErrorMessage("Problem allocating demuxer: ", AVERROR(ENOMEM)));
             return;
         }
-        if ((ret = avformat_open_input(&format_, url_.c_str(), nullptr, nullptr))) {
+        AVDictionary* options = nullptr;
+        for (const auto& [key, value] : options_) {
+            av_dict_set(&options, key.c_str(), value.c_str(), 0);
+        }
+        ret = avformat_open_input(&format_, url_.c_str(), nullptr, &options);
+        av_dict_free(&options);
+        if (ret) {
             SetError(AvErrorMessage("Problem opening input format: ", ret));
             return;
         }
@@ -41,8 +52,19 @@ protected:
 
 private:
     std::string url_;
+    FormatOptions options_;
     AVFormatContext* format_ = nullptr;
 };
+
+FormatOptions ToFormatOptions(Napi::Object object) {
+    FormatOptions options;
+    Napi::Array keys = object.GetPropertyNames();
+    for (uint32_t i = 0; i < keys.Length(); i++) {
+        Napi::Value key = keys.Get(i);
+        options.emplace_back(key.ToString().Utf8Value(), object.Get(key).ToString().Utf8Value());
+    }
+    return options;
+}
 
 class DemuxerWorker : public PromiseWorker {
 public:
@@ -165,10 +187,17 @@ Napi::Function Demuxer::Init(Napi::Env env) {
 
 Napi::Value Demuxer::Open(const Napi::CallbackInfo& info) {
     Napi::Env env = info.Env();
-    if (info.Length() != 1 || !info[0].IsString()) {
+    if (info.Length() < 1 || !info[0].IsString()) {
         throw Napi::TypeError::New(env, "Demuxer requires a filename or URL.");
     }
-    auto* worker = new OpenWorker(env, info[0].As<Napi::String>().Utf8Value());
+    FormatOptions options;
+    if (info.Length() > 1 && !info[1].IsUndefined()) {
+        if (!info[1].IsObject()) {
+            throw Napi::TypeError::New(env, "Demuxer options must be an object.");
+        }
+        options = ToFormatOptions(info[1].As<Napi::Object>());
+    }
+    auto* worker = new OpenWorker(env, info[0].As<Napi::String>().Utf8Value(), std::move(options));
     return worker->Start();
 }
 

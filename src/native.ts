@@ -110,7 +110,7 @@ export interface FrameRing {
 }
 
 interface NativeBinding {
-    demuxer(url: string): Promise<Demuxer>;
+    demuxer(url: string, options?: Record<string, string | number>): Promise<Demuxer>;
     decoder(options: DecoderOptions): Decoder;
     filterer(options: FiltererOptions): Promise<Filterer>;
     prepareCudaDevice(): Promise<boolean>;

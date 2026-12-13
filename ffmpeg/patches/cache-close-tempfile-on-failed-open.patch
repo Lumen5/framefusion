@@ -1,0 +1,21 @@
+--- a/libavformat/cache.c
++++ b/libavformat/cache.c
+@@ -95,8 +95,16 @@
+     else
+         c->filename = buffername;
+ 
+-    return ffurl_open_whitelist(&c->inner, arg, flags, &h->interrupt_callback,
+-                                options, h->protocol_whitelist, h->protocol_blacklist, h);
++    ret = ffurl_open_whitelist(&c->inner, arg, flags, &h->interrupt_callback,
++                               options, h->protocol_whitelist, h->protocol_blacklist, h);
++    if (ret < 0) {
++        close(c->fd);
++        if (c->filename) {
++            unlink(c->filename);
++            av_freep(&c->filename);
++        }
++    }
++    return ret;
+ }
+ 
+ static int add_entry(URLContext *h, const unsigned char *buf, int size)

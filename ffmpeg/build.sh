@@ -50,15 +50,17 @@ CONFIGURE_FLAGS=(
     --extra-cxxflags="-fPIC -DPIC"
     --disable-autodetect
     --enable-iconv
+    --enable-version3
+    --enable-openssl
 )
 
 case "$(uname -s)" in
     Darwin)
         export MACOSX_DEPLOYMENT_TARGET=15.0
+        export PKG_CONFIG_PATH="$(brew --prefix openssl@3)/lib/pkgconfig${PKG_CONFIG_PATH:+:${PKG_CONFIG_PATH}}"
         CONFIGURE_FLAGS+=(
             --enable-zlib
             --enable-bzlib
-            --enable-securetransport
             --enable-videotoolbox
             --enable-audiotoolbox
             --enable-avfoundation
@@ -90,6 +92,9 @@ cd "${WORK_DIR}/ffmpeg"
 echo "Building FFmpeg..."
 make -j"${NPROC}"
 make install
+
+OPENSSL_LIB_DIR="$(pkg-config --variable=libdir openssl)"
+cp "${OPENSSL_LIB_DIR}/libssl.a" "${OPENSSL_LIB_DIR}/libcrypto.a" "${OUTPUT_DIR}/lib/"
 
 if [ "$(uname -s)" = Linux ]; then
     cp -R "${WORK_DIR}/nv-codec-headers-install/include/ffnvcodec" "${OUTPUT_DIR}/include/"

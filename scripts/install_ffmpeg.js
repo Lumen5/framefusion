@@ -13,6 +13,8 @@ const REQUIRED_LIBRARIES = [
     'libavfilter.a',
     'libavformat.a',
     'libavutil.a',
+    'libcrypto.a',
+    'libssl.a',
     'libswresample.a',
     'libswscale.a',
 ];
