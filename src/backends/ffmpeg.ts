@@ -1,3 +1,4 @@
+import tls from 'tls';
 import type {
     Packet,
     Demuxer,
@@ -12,7 +13,6 @@ import type { CpuFrame, GpuFrame, ImageData } from '../types';
 import { BaseExtractor } from '../BaseExtractor';
 import type { Extractor, ExtractorArgs, InterpolateMode } from '../../framefusion';
 import { DownloadVideoURL } from '../DownloadVideoURL';
-import { nodeCaFile } from '../caFile';
 
 const VERBOSE = false;
 
@@ -194,6 +194,7 @@ const HTTP_INPUT_OPTIONS = {
     reconnect_delay_max: 5,
     rw_timeout: 30_000_000,
     read_ahead_limit: -1,
+    ca_pem: tls.rootCertificates.join('\n'),
 };
 
 const STREAM_TYPE_VIDEO = 'video';
@@ -730,7 +731,7 @@ export class FFmpegExtractor extends BaseExtractor implements Extractor {
 
     async #openUrl(url: string): Promise<Demuxer> {
         try {
-            return await native.demuxer(`cache:${url}`, { ...HTTP_INPUT_OPTIONS, ca_file: nodeCaFile() });
+            return await native.demuxer(`cache:${url}`, HTTP_INPUT_OPTIONS);
         }
         catch (error) {
             VERBOSE && console.log(`cannot read ${url} directly, downloading it`, error);
