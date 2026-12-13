@@ -116,6 +116,22 @@ const frame = await extractor.frameAtTime(1.5);
 
 framefusion converts these frames from NV12 with FFmpeg's `scale_cuda` filter, using the colour matrix and range of the frame. Upload a GPU frame into an `RGBA8` texture of `width` by `height` with `texSubImage2D` from a bound `PIXEL_UNPACK_BUFFER` and `UNPACK_ROW_LENGTH` set to `width` plus `handle`. The buffer must hold `(width + 1023) * height` texels. Upload every frame you get, in order: a slot is written again only after the texture copy of the frame four uploads earlier has run on the GPU.
 
+## Decoding ahead
+
+When frames are requested in order, the extractor can decode the next frames in the background while the caller works on the current one. This is on by default when a stream decodes with NVDEC and off for software decoding. Pass `decodeAhead: true` or `false` to choose, or limits to turn it on with them:
+
+```javascript
+const extractor = await createExtractor({
+    inputFileOrUrl: '/path/to/video.mp4',
+    useNvidiaDecoderIfAvailable: true,
+    decodeAhead: { maxFrames: 8, maxBytes: 64 * 1024 * 1024 },
+});
+```
+
+The queue starts one frame deep. Each time a request has to wait for a frame that is still decoding, the queue grows by one frame, up to `maxFrames` (8 by default). When the queue stays full for 60 requests in a row, it shrinks by one frame. Decoding pauses while the queued frames reach `maxBytes` (64 MiB by default), counted from the frame size and pixel format. A seek backwards, a jump of more than 3 seconds, the end of the stream and `dispose()` stop decoding ahead and release the queued frames.
+
+`extractor.decodeAheadStats` is `null` when decoding ahead is off. Otherwise it counts the packets served from the queue already decoded (`hits`), the ones a request waited for while they were decoding ahead (`waits`, with the total `waitMs`) and the ones decoded on request while nothing decoded ahead, as after a seek (`misses`). It also gives the current and largest `depth` and the frames and bytes the queue holds.
+
 For a complete working project (with package.json, vite config, typescript config), see here: https://github.com/Lumen5/framefusion/tree/main/examples/mini-framefusion-example
 
 # Running test
