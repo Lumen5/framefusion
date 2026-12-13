@@ -4,6 +4,7 @@ import type {
     Extractor
 } from '../framefusion';
 import type { CpuFrame, GpuFrame, ImageData } from './types';
+import type { DecodeAheadStats } from './DecodeAhead';
 
 
 export class BaseExtractor implements Extractor {
@@ -35,6 +36,10 @@ export class BaseExtractor implements Extractor {
     }
 
     get uploadsFrames(): boolean {
+        throw new Error('Not implemented');
+    }
+
+    get decodeAheadStats(): DecodeAheadStats | null {
         throw new Error('Not implemented');
     }
 

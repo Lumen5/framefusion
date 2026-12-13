@@ -13,6 +13,8 @@ import type { CpuFrame, GpuFrame, ImageData } from '../types';
 import { BaseExtractor } from '../BaseExtractor';
 import type { Extractor, ExtractorArgs, InterpolateMode } from '../../framefusion';
 import { DownloadVideoURL } from '../DownloadVideoURL';
+import { DecodeAhead } from '../DecodeAhead';
+import type { DecodeAheadStats } from '../DecodeAhead';
 
 const VERBOSE = false;
 
@@ -39,6 +41,27 @@ const NVIDIA_DECODER_PIXEL_FORMATS: Record<string, string> = {
     yuv420p: 'nv12',
     yuvj420p: 'nv12',
     yuv420p10le: 'p010le',
+};
+
+const BYTES_PER_PIXEL: Record<string, number> = {
+    nv12: 1.5,
+    yuv420p: 1.5,
+    yuvj420p: 1.5,
+    yuva420p: 2.5,
+    p010le: 3,
+    yuv420p10le: 3,
+    rgba: 4,
+};
+
+const DEFAULT_BYTES_PER_PIXEL = 4;
+
+type DecodedBatch = {
+    packet: null | Packet;
+    frames: Frame[];
+    filtered: Frame[];
+    frameCount: number;
+    bytes: number;
+    end: boolean;
 };
 
 const nvidiaDecoderProbes = new Map<string, Promise<string | null>>();
@@ -226,6 +249,12 @@ export class FFmpegExtractor extends BaseExtractor implements Extractor {
 
     #frameRing: FrameRing | null = null;
 
+    #decodeAhead: DecodeAhead<DecodedBatch> | null = null;
+
+    #prefiltered: Frame[] | null = null;
+
+    #hardwareBytesPerPixel = DEFAULT_BYTES_PER_PIXEL;
+
     /**
      * This is where we store filtered frames from each previously processed packet.
      * We keep these in chronological order. We hang on to them for two reasons:
@@ -310,6 +339,7 @@ export class FFmpegExtractor extends BaseExtractor implements Extractor {
         outputPixelFormat = 'rgba',
         useNvidiaDecoderIfAvailable = false,
         frameUploadSocket,
+        decodeAhead,
     }: ExtractorArgs): Promise<void> {
         this.#threadCount = threadCount;
         this.#demuxer = /^https?:\/\//i.test(inputFileOrUrl)
@@ -328,6 +358,15 @@ export class FFmpegExtractor extends BaseExtractor implements Extractor {
         const decoderPixelFormat = this.#nvidiaDecoderName
             ? NVIDIA_DECODER_PIXEL_FORMATS[stream.codecpar.format]
             : stream.codecpar.format;
+        this.#hardwareBytesPerPixel = BYTES_PER_PIXEL[decoderPixelFormat] ?? DEFAULT_BYTES_PER_PIXEL;
+        const decodeAheadLimits = decodeAhead ?? this.#nvidiaDecoderName !== null;
+        if (decodeAheadLimits) {
+            this.#decodeAhead = new DecodeAhead({
+                produce: () => this.#decodeBatch(),
+                discard: batch => this.#releaseBatch(batch),
+                ...(typeof decodeAheadLimits === 'object' && decodeAheadLimits),
+            });
+        }
         if (frameUploadSocket && this.#nvidiaDecoderName && decoderPixelFormat === 'nv12' && native.frameRing) {
             try {
                 this.#frameRing = native.frameRing({ socket: frameUploadSocket, width: this.width, height: this.height });
@@ -359,7 +398,12 @@ export class FFmpegExtractor extends BaseExtractor implements Extractor {
     }
 
     #releaseRetiredFrames() {
-        const inUse = new Set<Frame>([...(this.#filteredFramesPacket ?? []).flat(), ...this.#frames]);
+        const inUse = new Set<Frame>([
+            ...(this.#filteredFramesPacket ?? []).flat(),
+            ...this.#frames,
+            ...(this.#prefiltered ?? []),
+            ...(this.#decodeAhead?.batches ?? []).flatMap(batch => [...batch.frames, ...batch.filtered]),
+        ]);
         const stillInUse: Frame[] = [];
         for (const frame of new Set(this.#retiredFrames)) {
             if (inUse.has(frame)) {
@@ -378,6 +422,49 @@ export class FFmpegExtractor extends BaseExtractor implements Extractor {
         }
         const filteredResult = await this.#filterer.filter([{ name: 'in0:v', frames }]);
         return filteredResult.flatMap(r => r.frames);
+    }
+
+    async #decodeBatch(): Promise<DecodedBatch> {
+        const { packet, frames } = await this._getNextPacketAndDecodeFrames();
+        const filtered = frames.length === 0 ? [] : await this.#filterFrames(frames);
+        if (this.#filterer) {
+            frames.forEach(frame => frame.release());
+        }
+        return {
+            packet,
+            frames,
+            filtered,
+            frameCount: filtered.length,
+            bytes: filtered.reduce((sum, frame) => sum + this.#frameBytes(frame), 0),
+            end: packet === null && frames.length === 0,
+        };
+    }
+
+    #frameBytes(frame: Frame) {
+        const bytesPerPixel = frame.format === 'cuda'
+            ? this.#hardwareBytesPerPixel
+            : BYTES_PER_PIXEL[frame.format] ?? DEFAULT_BYTES_PER_PIXEL;
+        return frame.width * frame.height * bytesPerPixel;
+    }
+
+    #releaseBatch(batch: DecodedBatch) {
+        batch.frames.forEach(frame => frame.release());
+        batch.filtered.forEach(frame => frame.release());
+    }
+
+    async #nextBatch(): Promise<{ packet: null | Packet; frames: Frame[]; filtered: Frame[] | null; }> {
+        if (!this.#decodeAhead) {
+            return { ...await this._getNextPacketAndDecodeFrames(), filtered: null };
+        }
+        return this.#decodeAhead.take();
+    }
+
+    async #readNextBatch() {
+        ({ packet: this.#packet, frames: this.#frames, filtered: this.#prefiltered } = await this.#nextBatch());
+    }
+
+    get decodeAheadStats(): DecodeAheadStats | null {
+        return this.#decodeAhead?.stats ?? null;
     }
 
     get uploadsFrames(): boolean {
@@ -519,6 +606,12 @@ export class FFmpegExtractor extends BaseExtractor implements Extractor {
      * additional packets and find a frame that is closer to the targetPTS.
      */
     async _getFrameAtPts(targetPTS: number, SeekPTSOffset = 0): Promise<Frame> {
+        const frame = await this.#findFrameAtPts(targetPTS, SeekPTSOffset);
+        this.#decodeAhead?.start();
+        return frame;
+    }
+
+    async #findFrameAtPts(targetPTS: number, SeekPTSOffset: number): Promise<Frame> {
         VERBOSE && console.log('_getFrameAtPts', targetPTS, 'seekPTSOffset', SeekPTSOffset, 'duration', this.duration);
         this.#releaseRetiredFrames();
         this.#packetReadCount = 0;
@@ -537,6 +630,7 @@ export class FFmpegExtractor extends BaseExtractor implements Extractor {
         if (this.#previousTargetPTS === null || this.#previousTargetPTS > targetPTS || !hasFrameWithinThreshold) {
             VERBOSE && console.log(`Seeking to ${targetPTS + SeekPTSOffset}`);
 
+            await this.#decodeAhead?.stop();
             await this.#demuxer.seek({
                 stream_index: 0, // even though we specify the stream index, it still seeks all streams
                 timestamp: targetPTS + SeekPTSOffset,
@@ -545,8 +639,10 @@ export class FFmpegExtractor extends BaseExtractor implements Extractor {
             await this.#restartDecoder();
             this.#retireFrames(this.#frames);
             this.#retireFrames(this.#filteredFramesPacket.flat() as Frame[]);
+            this.#retireFrames(this.#prefiltered ?? []);
             this.#packet = null;
             this.#frames = [];
+            this.#prefiltered = null;
             this.#previousTargetPTS = targetPTS;
             this.#filteredFramesPacket = [];
         }
@@ -581,7 +677,7 @@ export class FFmpegExtractor extends BaseExtractor implements Extractor {
 
         // This is the first time we're decoding frames. Get the first packet and decode it.
         if (!this.#packet && this.#frames.length === 0) {
-            ({ packet: this.#packet, frames: this.#frames } = await this._getNextPacketAndDecodeFrames());
+            await this.#readNextBatch();
             this.#packetReadCount++;
         }
         // Read packets until we have a frame which is closest to targetPTS
@@ -592,7 +688,7 @@ export class FFmpegExtractor extends BaseExtractor implements Extractor {
             // packet contains frames
             if (this.#frames.length !== 0) {
                 // filter the frames
-                filteredFrames = await this.#filterFrames(this.#frames);
+                filteredFrames = this.#prefiltered ? [...this.#prefiltered] : await this.#filterFrames(this.#frames);
                 this.#retireFrames(this.#frames);
                 VERBOSE && console.log('filteredFrames', filteredFrames.length, 'filteredFrames.pts:', JSON.stringify(filteredFrames.map(f => f.pts)), '-> target.pts:', targetPTS);
 
@@ -632,7 +728,8 @@ export class FFmpegExtractor extends BaseExtractor implements Extractor {
                 }
             }
             // get the next packet and frames
-            ({ packet: this.#packet, frames: this.#frames } = await this._getNextPacketAndDecodeFrames());
+            this.#retireFrames(this.#prefiltered ?? []);
+            await this.#readNextBatch();
 
             // keep track of how many packets we've read
             this.#packetReadCount++;
@@ -748,6 +845,8 @@ export class FFmpegExtractor extends BaseExtractor implements Extractor {
     }
 
     async dispose() {
+        await this.#decodeAhead?.stop();
+        this.#decodeAhead = null;
         if (this.#decoder) {
             this.#closeDecoder(this.#decoder);
             this.#decoder = null;
@@ -761,8 +860,10 @@ export class FFmpegExtractor extends BaseExtractor implements Extractor {
         this.#filterer = null;
         this.#retireFrames(this.#frames);
         this.#retireFrames((this.#filteredFramesPacket ?? []).flat());
+        this.#retireFrames(this.#prefiltered ?? []);
         this.#filteredFramesPacket = undefined;
         this.#frames = [];
+        this.#prefiltered = null;
         this.#releaseRetiredFrames();
         this.#packet = null;
         this.#previousTargetPTS = null;
