@@ -12,6 +12,7 @@ import type { CpuFrame, GpuFrame, ImageData } from '../types';
 import { BaseExtractor } from '../BaseExtractor';
 import type { Extractor, ExtractorArgs, InterpolateMode } from '../../framefusion';
 import { DownloadVideoURL } from '../DownloadVideoURL';
+import { nodeCaFile } from '../caFile';
 
 const VERBOSE = false;
 
@@ -187,6 +188,14 @@ const createFilter = async({
     });
 };
 
+const HTTP_INPUT_OPTIONS = {
+    reconnect: 1,
+    reconnect_on_network_error: 1,
+    reconnect_delay_max: 5,
+    rw_timeout: 30_000_000,
+    read_ahead_limit: -1,
+};
+
 const STREAM_TYPE_VIDEO = 'video';
 const STREAM_TYPE_AUDIO = 'audio';
 const MAX_RECURSION = 5;
@@ -199,6 +208,8 @@ export class FFmpegExtractor extends BaseExtractor implements Extractor {
      * The demuxer reads the file and outputs packet streams
      */
     #demuxer: Demuxer = null;
+
+    #downloadedVideo: DownloadVideoURL | null = null;
 
     /**
      * The decoder reads packets and can output raw frame data
@@ -294,20 +305,9 @@ export class FFmpegExtractor extends BaseExtractor implements Extractor {
         frameUploadSocket,
     }: ExtractorArgs): Promise<void> {
         this.#threadCount = threadCount;
-        VERBOSE && console.log('inputFileOrUrl before pre-processing: ', inputFileOrUrl);
-        if (inputFileOrUrl.startsWith('http')) {
-            VERBOSE && console.log('downloading url', inputFileOrUrl);
-            const downloadUrl = new DownloadVideoURL(inputFileOrUrl);
-            await downloadUrl.download();
-            inputFileOrUrl = downloadUrl.filepath;
-            VERBOSE && console.log('finished downloading');
-        }
-        // Assume file url at this point
-        if (!inputFileOrUrl.startsWith('file:')) {
-            inputFileOrUrl = 'file:' + inputFileOrUrl;
-        }
-        VERBOSE && console.log('inputFileOrUrl after pre-processing: ', inputFileOrUrl);
-        this.#demuxer = await native.demuxer(inputFileOrUrl);
+        this.#demuxer = /^https?:\/\//i.test(inputFileOrUrl)
+            ? await this.#openUrl(inputFileOrUrl)
+            : await this.#openFile(inputFileOrUrl);
         VERBOSE && console.log('demuxer creation succeeded.');
         this.#streamIndex = this.#demuxer.streams.findIndex(stream => stream.codecpar.codec_type === STREAM_TYPE_VIDEO);
 
@@ -724,6 +724,22 @@ export class FFmpegExtractor extends BaseExtractor implements Extractor {
         }
     }
 
+    #openFile(path: string): Promise<Demuxer> {
+        return native.demuxer(path.startsWith('file:') ? path : `file:${path}`);
+    }
+
+    async #openUrl(url: string): Promise<Demuxer> {
+        try {
+            return await native.demuxer(`cache:${url}`, { ...HTTP_INPUT_OPTIONS, ca_file: nodeCaFile() });
+        }
+        catch (error) {
+            VERBOSE && console.log(`cannot read ${url} directly, downloading it`, error);
+        }
+        this.#downloadedVideo = new DownloadVideoURL(url);
+        await this.#downloadedVideo.download();
+        return this.#openFile(this.#downloadedVideo.filepath);
+    }
+
     async dispose() {
         if (this.#decoder) {
             this.#closeDecoder(this.#decoder);
@@ -733,6 +749,8 @@ export class FFmpegExtractor extends BaseExtractor implements Extractor {
         this.#frameRing = null;
         await Promise.all(this.#closingDecoders);
         this.#demuxer.forceClose();
+        this.#downloadedVideo?.clear();
+        this.#downloadedVideo = null;
         this.#filterer = null;
         this.#retireFrames(this.#frames);
         this.#retireFrames((this.#filteredFramesPacket ?? []).flat());
