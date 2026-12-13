@@ -290,7 +290,13 @@ export class FFmpegExtractor extends BaseExtractor implements Extractor {
      */
     static async create(args: ExtractorArgs): Promise<FFmpegExtractor> {
         const extractor = new FFmpegExtractor();
-        await extractor.init(args);
+        try {
+            await extractor.init(args);
+        }
+        catch (error) {
+            await extractor.dispose();
+            throw error;
+        }
         return extractor;
     }
 
@@ -749,7 +755,7 @@ export class FFmpegExtractor extends BaseExtractor implements Extractor {
         this.#frameRing?.close();
         this.#frameRing = null;
         await Promise.all(this.#closingDecoders);
-        this.#demuxer.forceClose();
+        this.#demuxer?.forceClose();
         this.#downloadedVideo?.clear();
         this.#downloadedVideo = null;
         this.#filterer = null;

@@ -22,6 +22,11 @@ interface VideoServer {
 const startVideoServer = async(supportsRanges: boolean): Promise<VideoServer> => {
     const server = http.createServer((request, response) => {
         const file = path.join(SAMPLES_DIR, path.basename(request.url));
+        if (!fs.existsSync(file)) {
+            response.writeHead(404);
+            response.end();
+            return;
+        }
         const size = fs.statSync(file).size;
         const range = supportsRanges ? /bytes=(\d+)-(\d*)/.exec(request.headers.range ?? '') : null;
         const start = range ? Number(range[1]) : 0;
@@ -124,5 +129,18 @@ describe('http input', () => {
         expect(download).toHaveBeenCalledOnce();
         expect(clear).toHaveBeenCalledOnce();
         expect(frames.map(frame => frame.pts)).toEqual(expected.map(frame => frame.pts));
+    });
+
+    it('removes the downloaded file when the video cannot be fetched', async() => {
+        // Arrange
+        server = await startVideoServer(true);
+        const clear = vi.spyOn(DownloadVideoURL.prototype, 'clear');
+
+        // Act
+        const create = FFmpegExtractor.create({ inputFileOrUrl: server.url('missing.mp4') });
+
+        // Assert
+        await expect(create).rejects.toThrow('status: 404');
+        expect(clear).toHaveBeenCalledOnce();
     });
 });
