@@ -110,37 +110,29 @@ describe('http input', () => {
         await remote.dispose();
     });
 
-    it('downloads an mp4 with moov at the end when the server does not support range requests', async() => {
+    it('rejects an mp4 with moov at the end when the server does not support range requests', async() => {
         // Arrange
         server = await startVideoServer(false);
         const download = vi.spyOn(DownloadVideoURL.prototype, 'download');
-        const clear = vi.spyOn(DownloadVideoURL.prototype, 'clear');
-        const times = [0, 2.5, 4.9, 0.5];
-        const local = await FFmpegExtractor.create({ inputFileOrUrl: `${SAMPLES_DIR}/bbb-smaller.mp4` });
-        const expected = await framesAtTimes(local, times);
-        await local.dispose();
 
         // Act
-        const remote = await FFmpegExtractor.create({ inputFileOrUrl: server.url('bbb-smaller.mp4') });
-        const frames = await framesAtTimes(remote, times);
-        await remote.dispose();
+        const create = FFmpegExtractor.create({ inputFileOrUrl: server.url('bbb-smaller.mp4') });
 
         // Assert
-        expect(download).toHaveBeenCalledOnce();
-        expect(clear).toHaveBeenCalledOnce();
-        expect(frames.map(frame => frame.pts)).toEqual(expected.map(frame => frame.pts));
+        await expect(create).rejects.toThrow();
+        expect(download).not.toHaveBeenCalled();
     });
 
-    it('removes the downloaded file when the video cannot be fetched', async() => {
+    it('rejects a video that cannot be fetched', async() => {
         // Arrange
         server = await startVideoServer(true);
-        const clear = vi.spyOn(DownloadVideoURL.prototype, 'clear');
+        const download = vi.spyOn(DownloadVideoURL.prototype, 'download');
 
         // Act
         const create = FFmpegExtractor.create({ inputFileOrUrl: server.url('missing.mp4') });
 
         // Assert
-        await expect(create).rejects.toThrow('status: 404');
-        expect(clear).toHaveBeenCalledOnce();
+        await expect(create).rejects.toThrow();
+        expect(download).not.toHaveBeenCalled();
     });
 });

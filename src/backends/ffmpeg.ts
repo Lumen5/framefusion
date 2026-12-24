@@ -12,7 +12,6 @@ import native from '../native';
 import type { CpuFrame, GpuFrame, ImageData } from '../types';
 import { BaseExtractor } from '../BaseExtractor';
 import type { Extractor, ExtractorArgs, InterpolateMode } from '../../framefusion';
-import { DownloadVideoURL } from '../DownloadVideoURL';
 
 const VERBOSE = false;
 
@@ -209,8 +208,6 @@ export class FFmpegExtractor extends BaseExtractor implements Extractor {
      * The demuxer reads the file and outputs packet streams
      */
     #demuxer: Demuxer = null;
-
-    #downloadedVideo: DownloadVideoURL | null = null;
 
     /**
      * The decoder reads packets and can output raw frame data
@@ -735,16 +732,8 @@ export class FFmpegExtractor extends BaseExtractor implements Extractor {
         return native.demuxer(path.startsWith('file:') ? path : `file:${path}`);
     }
 
-    async #openUrl(url: string): Promise<Demuxer> {
-        try {
-            return await native.demuxer(`cache:${url}`, HTTP_INPUT_OPTIONS);
-        }
-        catch (error) {
-            VERBOSE && console.log(`cannot read ${url} directly, downloading it`, error);
-        }
-        this.#downloadedVideo = new DownloadVideoURL(url);
-        await this.#downloadedVideo.download();
-        return this.#openFile(this.#downloadedVideo.filepath);
+    #openUrl(url: string): Promise<Demuxer> {
+        return native.demuxer(`cache:${url}`, HTTP_INPUT_OPTIONS);
     }
 
     async dispose() {
@@ -756,8 +745,6 @@ export class FFmpegExtractor extends BaseExtractor implements Extractor {
         this.#frameRing = null;
         await Promise.all(this.#closingDecoders);
         this.#demuxer?.forceClose();
-        this.#downloadedVideo?.clear();
-        this.#downloadedVideo = null;
         this.#filterer = null;
         this.#retireFrames(this.#frames);
         this.#retireFrames((this.#filteredFramesPacket ?? []).flat());
