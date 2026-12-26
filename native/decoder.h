@@ -5,6 +5,7 @@
 namespace framefusion {
 
 Napi::Value PrepareCudaDevice(const Napi::CallbackInfo& info);
+void ReleaseKeptDecoders();
 
 class Decoder : public Napi::ObjectWrap<Decoder> {
 public:
